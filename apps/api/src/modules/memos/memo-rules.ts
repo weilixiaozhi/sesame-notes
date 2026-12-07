@@ -14,7 +14,37 @@ const MEMO_IMAGE_MAX = 20;
 /** 图片引用只保存客户端生成的媒体标识与可选显示比例（正文宽度的百分比）。 */
 const MEMO_IMAGE_VALUE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\|(?:[1-9]\d|100))?$/;
 
-/** delta_v1 只保存文字与图片引用；拒绝未知格式，不修剪或改写正文。 */
+/** 行内颜色与高亮只接受六位十六进制值，导出时不需要再做颜色名解析。 */
+const MEMO_COLOR_VALUE = /^#[0-9a-f]{6}$/i;
+/** 字号是固定枚举，避免出现导出端无法用同一套字号渲染的任意值。 */
+const MEMO_TEXT_SIZES = new Set(['12', '14', '16', '18', '20', '24', '28', '32']);
+/** 链接只允许可安全打开的 HTTP(S) 地址，长度按 UTF-16 单元计算。 */
+const MEMO_LINK_MAX = 2048;
+const MEMO_LINK_PROTOCOL = /^https?:\/\//i;
+/** 段落格式只附着在换行上，这些键不允许出现在带文字的操作里。 */
+const MEMO_BLOCK_KEYS = ['header', 'list', 'indent', 'align', 'blockquote', 'code-block'] as const;
+/** 标题、列表、引用与代码块描述同一行的段落类型，一行只能命中一种。 */
+const MEMO_EXCLUSIVE_BLOCK_KEYS = ['header', 'list', 'blockquote', 'code-block'] as const;
+
+/** 逐字符拒绝空白与控制字符，避免控制字符进入链接注解或文件关系。 */
+function hasForbiddenLinkCharacter(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0)!;
+    if (code <= 0x20 || code === 0x7f || /\s/u.test(character)) return true;
+  }
+  return false;
+}
+
+/** 校验 http/https 链接：必须有主机部分，不允许空白或控制字符。 */
+function isMemoLink(value: string): boolean {
+  if (value.length === 0 || value.length > MEMO_LINK_MAX) return false;
+  if (!MEMO_LINK_PROTOCOL.test(value)) return false;
+  if (hasForbiddenLinkCharacter(value)) return false;
+  const host = value.slice(value.indexOf('://') + 3).split(/[/?#]/, 1)[0];
+  return host !== undefined && host.length > 0;
+}
+
+/** delta_v1 只保存文字、图片引用与受支持的 Quill 格式；拒绝未知格式，不修剪或改写正文。 */
 export function validateMemoDelta(value: unknown): void {
   const fail = (): never => {
     throw new ApiError(400, 'INVALID_MEMO_DELTA', '备忘录正文格式无效');
@@ -45,8 +75,14 @@ export function validateMemoDelta(value: unknown): void {
     const attributes = op.attributes;
     if (!isObject(attributes)) return fail();
     for (const [key, attribute] of Object.entries(attributes)) {
-      if (key === 'bold') {
+      if (key === 'bold' || key === 'italic' || key === 'underline' || key === 'strike' || key === 'code') {
         if (typeof attribute !== 'boolean') return fail();
+      } else if (key === 'link') {
+        if (typeof attribute !== 'string' || !isMemoLink(attribute)) return fail();
+      } else if (key === 'color' || key === 'background') {
+        if (typeof attribute !== 'string' || !MEMO_COLOR_VALUE.test(attribute)) return fail();
+      } else if (key === 'size') {
+        if (typeof attribute !== 'string' || !MEMO_TEXT_SIZES.has(attribute)) return fail();
       } else if (key === 'header') {
         if (![1, 2, 3].includes(attribute as number)) return fail();
       } else if (key === 'list') {
@@ -54,12 +90,18 @@ export function validateMemoDelta(value: unknown): void {
       } else if (key === 'indent') {
         if (typeof attribute !== 'number' || !Number.isInteger(attribute) || attribute < 0 || attribute > 5)
           return fail();
+      } else if (key === 'align') {
+        if (!['left', 'center', 'right', 'justify'].includes(attribute as string)) return fail();
+      } else if (key === 'blockquote') {
+        if (typeof attribute !== 'boolean') return fail();
+      } else if (key === 'code-block') {
+        // Web 端 Quill 以 'plain' 表示无语法高亮的代码块，移动端写入布尔值。
+        if (attribute !== true && attribute !== 'plain') return fail();
       } else return fail();
     }
-    // 段落格式只归属于换行，标题与列表不能同时定义同一行。
-    if (['header', 'list', 'indent'].some((key) => Object.hasOwn(attributes, key)) && !/^\n+$/.test(insert))
-      return fail();
-    if (Object.hasOwn(attributes, 'header') && Object.hasOwn(attributes, 'list')) return fail();
+    // 段落格式只归属于换行，标题、列表、引用与代码块不能同时定义同一行。
+    if (MEMO_BLOCK_KEYS.some((key) => Object.hasOwn(attributes, key)) && !/^\n+$/.test(insert)) return fail();
+    if (MEMO_EXCLUSIVE_BLOCK_KEYS.filter((key) => Object.hasOwn(attributes, key)).length > 1) return fail();
   }
   // 正文始终以文字换行结束，图片引用不能成为最后一段。
   const last = ops.at(-1) as Record<string, unknown>;

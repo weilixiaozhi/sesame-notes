@@ -1,15 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
-import Quill, { Delta, type Range } from 'quill';
+import Quill, { Delta, Parchment, type Range } from 'quill';
 import type Embed from 'quill/blots/embed';
 import { ImagePlus } from 'lucide-react';
 import 'quill/dist/quill.snow.css';
 import './memo-editor.css';
 import { Button } from '../../components/ui';
-import { deltaSchema, logMemoError, memoImageRef, type MemoDelta } from './memo-content';
+import { deltaSchema, isMemoLink, logMemoError, memoImageRef, memoTextSizes, type MemoDelta } from './memo-content';
 import { loadMemoImage, uploadMemoImage } from './memo-media';
 
 /** 使用 Quill 内置 embed 基类的类型，运行时仍从注册表导入以复用当前实例配置。 */
 const EmbedBlot = Quill.import('blots/embed') as typeof Embed;
+
+/** 文字颜色与高亮使用固定色板，写回正文的是小写十六进制值。 */
+const memoTextColors = ['#000000', '#5f6368', '#d93025', '#e8710a', '#f9ab00', '#188038', '#1a73e8', '#9334e6'];
+const memoHighlightColors = ['#fff59d', '#ffd8a8', '#f8bbd0', '#d1c4e9', '#bbdefb', '#c8e6c9', '#e0e0e0', '#ffe082'];
+
+/** Quill 默认字号只接受 small/large/huge，替换为三端共享的固定枚举。 */
+const memoSizeAttributor = new Parchment.ClassAttributor('size', 'ql-size', {
+  scope: Parchment.Scope.INLINE,
+  whitelist: [...memoTextSizes],
+});
+Quill.register('formats/size', memoSizeAttributor, true);
 
 /**
  * 正文图片 embed：value 为媒体标识，节点先渲染占位，挂载后再异步换取图片字节。
@@ -148,6 +159,7 @@ export function MemoEditor({
   const [editingError, setEditingError] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState(false);
+  const [linkError, setLinkError] = useState(false);
   const callbacks = useRef({ onChange, onInvalid });
   useEffect(() => {
     callbacks.current = { onChange, onInvalid };
@@ -194,7 +206,24 @@ export function MemoEditor({
     const quill = new Quill(container, {
       theme: 'snow',
       placeholder: '把此刻的想法记录下来…',
-      formats: ['bold', 'header', 'list', 'indent', 'memo_image'],
+      formats: [
+        'bold',
+        'italic',
+        'underline',
+        'strike',
+        'code',
+        'link',
+        'color',
+        'background',
+        'size',
+        'header',
+        'list',
+        'indent',
+        'align',
+        'blockquote',
+        'code-block',
+        'memo_image',
+      ],
       modules: {
         keyboard: {
           bindings: {
@@ -210,10 +239,15 @@ export function MemoEditor({
           },
         },
         toolbar: [
-          ['bold'],
+          ['bold', 'italic', 'underline', 'strike', 'code'],
           [{ header: [1, 2, 3, false] }],
           [{ list: 'ordered' }, { list: 'bullet' }, { list: 'check' }],
           [{ indent: '-1' }, { indent: '+1' }],
+          [{ align: [] }],
+          ['blockquote', 'code-block'],
+          [{ size: [...memoTextSizes] }],
+          [{ color: memoTextColors }, { background: memoHighlightColors }],
+          ['link'],
           ['clean'],
         ],
       },
@@ -221,6 +255,17 @@ export function MemoEditor({
     editor.current = quill;
     const labels: Record<string, string> = {
       'ql-bold': '加粗',
+      'ql-italic': '斜体',
+      'ql-underline': '下划线',
+      'ql-strike': '删除线',
+      'ql-code': '行内代码',
+      'ql-blockquote': '引用',
+      'ql-code-block': '代码块',
+      'ql-link': '链接',
+      'ql-align': '对齐',
+      'ql-color': '文字颜色',
+      'ql-background': '高亮',
+      'ql-size': '字号',
       'ql-list:ordered': '编号列表',
       'ql-list:bullet': '项目列表',
       'ql-list:check': '待办清单',
@@ -234,14 +279,30 @@ export function MemoEditor({
       button.setAttribute('aria-label', label);
       button.title = label;
     });
+    element.querySelectorAll<HTMLElement>('.ql-toolbar .ql-picker').forEach((picker) => {
+      const name = picker.className.split(' ').find((value) => value.startsWith('ql-')) ?? '';
+      const label = labels[name];
+      if (!label) return;
+      picker.setAttribute('aria-label', label);
+      picker.title = label;
+    });
     element.querySelectorAll<HTMLElement>('.ql-header .ql-picker-item').forEach((item) => {
       item.dataset.label = item.dataset.value ? `标题 ${item.dataset.value}` : '正文';
       item.setAttribute('aria-label', item.dataset.label);
+    });
+    element.querySelectorAll<HTMLElement>('.ql-size .ql-picker-item').forEach((item) => {
+      item.dataset.label = item.dataset.value ?? '';
+      item.setAttribute('aria-label', `${item.dataset.value ?? ''} 像素`);
     });
     const pickerLabel = element.querySelector<HTMLElement>('.ql-header .ql-picker-label');
     if (pickerLabel) {
       pickerLabel.dataset.label = '正文';
       pickerLabel.setAttribute('aria-label', '段落样式');
+    }
+    const sizeLabel = element.querySelector<HTMLElement>('.ql-size .ql-picker-label');
+    if (sizeLabel) {
+      sizeLabel.dataset.label = '字号';
+      sizeLabel.setAttribute('aria-label', '字号');
     }
     quill.root.setAttribute('role', 'textbox');
     quill.root.setAttribute('aria-label', '备忘录正文');
@@ -269,7 +330,15 @@ export function MemoEditor({
     }
     const changed = (_delta: unknown, _old: unknown, source: string) => {
       if (source !== 'user') return;
-      const parsed = deltaSchema.safeParse({ ops: quill.getContents().ops });
+      const ops = quill.getContents().ops;
+      // 链接格式在输入过程中可能被改成相对地址，提前提示并阻止保存。
+      setLinkError(
+        ops.some((op) => {
+          const link = op.attributes?.link;
+          return typeof link === 'string' && !isMemoLink(link);
+        }),
+      );
+      const parsed = deltaSchema.safeParse({ ops });
       callbacks.current.onInvalid(!parsed.success);
       if (parsed.success) callbacks.current.onChange(parsed.data);
     };
@@ -348,6 +417,11 @@ export function MemoEditor({
         </div>
       )}
       <div className="memo-editor" ref={host} />
+      {linkError && (
+        <p className="error-text" role="alert">
+          链接仅支持 http:// 或 https:// 地址，且不超过 2048 个字符。
+        </p>
+      )}
       {editingError && (
         <p className="error-text" role="alert">
           换行暂时失败，请重试。

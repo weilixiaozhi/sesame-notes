@@ -44,6 +44,101 @@
         "ops": [{ "insert": { "memo_image": "9f8e7d6c-5b4a-4392-8171-60514f3e2d1c|50" } }, { "insert": "\n" }]
       },
       "text": "\uFFFC\n"
+    },
+    {
+      "id": "inline-styles",
+      "body": {
+        "ops": [
+          { "insert": "斜体", "attributes": { "italic": true } },
+          { "insert": "下划线", "attributes": { "underline": true } },
+          { "insert": "删除线", "attributes": { "strike": true } },
+          { "insert": "行内代码", "attributes": { "code": true } },
+          { "insert": "\n" }
+        ]
+      },
+      "text": "斜体下划线删除线行内代码\n"
+    },
+    {
+      "id": "inline-colors",
+      "body": {
+        "ops": [
+          { "insert": "红字", "attributes": { "color": "#FF0000" } },
+          { "insert": "黄底", "attributes": { "background": "#fff59d" } },
+          { "insert": "14号", "attributes": { "size": "14" } },
+          { "insert": "\n" }
+        ]
+      },
+      "text": "红字黄底14号\n"
+    },
+    {
+      "id": "inline-link",
+      "body": {
+        "ops": [{ "insert": "示例", "attributes": { "link": "https://example.com/path?q=1" } }, { "insert": "\n" }]
+      },
+      "text": "示例\n"
+    },
+    {
+      "id": "link-uppercase-scheme",
+      "body": { "ops": [{ "insert": "大写", "attributes": { "link": "HTTP://EXAMPLE.COM" } }, { "insert": "\n" }] },
+      "text": "大写\n"
+    },
+    {
+      "id": "aligned-paragraphs",
+      "body": {
+        "ops": [
+          { "insert": "居中" },
+          { "insert": "\n", "attributes": { "align": "center" } },
+          { "insert": "标题对齐" },
+          { "insert": "\n", "attributes": { "header": 2, "align": "right" } },
+          { "insert": "列表对齐" },
+          { "insert": "\n", "attributes": { "list": "bullet", "align": "justify" } },
+          { "insert": "左对齐" },
+          { "insert": "\n", "attributes": { "align": "left" } }
+        ]
+      },
+      "text": "居中\n标题对齐\n列表对齐\n左对齐\n"
+    },
+    {
+      "id": "blockquote",
+      "body": {
+        "ops": [
+          { "insert": "引用一" },
+          { "insert": "\n", "attributes": { "blockquote": true } },
+          { "insert": "引用二" },
+          { "insert": "\n", "attributes": { "blockquote": true, "align": "center" } }
+        ]
+      },
+      "text": "引用一\n引用二\n"
+    },
+    {
+      "id": "code-block",
+      "body": {
+        "ops": [
+          { "insert": "code" },
+          { "insert": "\n", "attributes": { "code-block": true } },
+          { "insert": "x = 1" },
+          { "insert": "\n", "attributes": { "code-block": true } }
+        ]
+      },
+      "text": "code\nx = 1\n"
+    },
+    {
+      "id": "code-block-plain",
+      "body": {
+        "ops": [{ "insert": "const a = 1;" }, { "insert": "\n", "attributes": { "code-block": "plain" } }]
+      },
+      "text": "const a = 1;\n"
+    },
+    {
+      "id": "rich-paragraph",
+      "body": {
+        "ops": [
+          { "insert": "粗斜", "attributes": { "bold": true, "italic": true } },
+          { "insert": "链接", "attributes": { "link": "http://example.com" } },
+          { "insert": "\n", "attributes": { "header": 3, "align": "left" } }
+        ]
+      },
+      "text": "粗斜链接\n"
     }
   ],
   "invalid": [
@@ -136,6 +231,120 @@
           { "insert": "\n" }
         ]
       }
+    },
+    { "id": "italic-type", "body": { "ops": [{ "insert": "x", "attributes": { "italic": 1 } }, { "insert": "\n" }] } },
+    {
+      "id": "underline-type",
+      "body": { "ops": [{ "insert": "x", "attributes": { "underline": "true" } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "strike-type",
+      "body": { "ops": [{ "insert": "x", "attributes": { "strike": null } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "inline-code-type",
+      "body": { "ops": [{ "insert": "x", "attributes": { "code": 1 } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "link-number",
+      "body": { "ops": [{ "insert": "x", "attributes": { "link": 1 } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "link-javascript",
+      "body": { "ops": [{ "insert": "x", "attributes": { "link": "javascript:alert(1)" } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "link-relative",
+      "body": { "ops": [{ "insert": "x", "attributes": { "link": "/relative/path" } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "link-protocol-relative",
+      "body": { "ops": [{ "insert": "x", "attributes": { "link": "//example.com" } }, { "insert": "\n" }] }
+    },
+    { "id": "link-empty", "body": { "ops": [{ "insert": "x", "attributes": { "link": "" } }, { "insert": "\n" }] } },
+    {
+      "id": "link-hostless",
+      "body": { "ops": [{ "insert": "x", "attributes": { "link": "https://" } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "link-space",
+      "body": { "ops": [{ "insert": "x", "attributes": { "link": "https://exa mple.com" } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "link-data",
+      "body": { "ops": [{ "insert": "x", "attributes": { "link": "data:text/html,<b>x</b>" } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "color-short",
+      "body": { "ops": [{ "insert": "x", "attributes": { "color": "#FFF" } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "color-name",
+      "body": { "ops": [{ "insert": "x", "attributes": { "color": "red" } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "color-hex",
+      "body": { "ops": [{ "insert": "x", "attributes": { "color": "#GGGGGG" } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "background-short",
+      "body": { "ops": [{ "insert": "x", "attributes": { "background": "#123" } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "background-type",
+      "body": { "ops": [{ "insert": "x", "attributes": { "background": 1 } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "size-unknown",
+      "body": { "ops": [{ "insert": "x", "attributes": { "size": "13" } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "size-number",
+      "body": { "ops": [{ "insert": "x", "attributes": { "size": 16 } }, { "insert": "\n" }] }
+    },
+    {
+      "id": "align-unknown",
+      "body": { "ops": [{ "insert": "\n", "attributes": { "align": "middle" } }] }
+    },
+    {
+      "id": "align-on-text",
+      "body": { "ops": [{ "insert": "x\n", "attributes": { "align": "center" } }] }
+    },
+    {
+      "id": "blockquote-on-text",
+      "body": { "ops": [{ "insert": "x\n", "attributes": { "blockquote": true } }] }
+    },
+    {
+      "id": "blockquote-type",
+      "body": { "ops": [{ "insert": "\n", "attributes": { "blockquote": "true" } }] }
+    },
+    {
+      "id": "code-block-on-text",
+      "body": { "ops": [{ "insert": "x\n", "attributes": { "code-block": true } }] }
+    },
+    {
+      "id": "code-block-unknown-language",
+      "body": { "ops": [{ "insert": "\n", "attributes": { "code-block": "python" } }] }
+    },
+    {
+      "id": "header-blockquote",
+      "body": { "ops": [{ "insert": "\n", "attributes": { "header": 1, "blockquote": true } }] }
+    },
+    {
+      "id": "list-blockquote",
+      "body": { "ops": [{ "insert": "\n", "attributes": { "list": "bullet", "blockquote": true } }] }
+    },
+    {
+      "id": "list-code-block",
+      "body": { "ops": [{ "insert": "\n", "attributes": { "list": "bullet", "code-block": true } }] }
+    },
+    {
+      "id": "blockquote-code-block",
+      "body": { "ops": [{ "insert": "\n", "attributes": { "blockquote": true, "code-block": true } }] }
+    },
+    {
+      "id": "header-code-block",
+      "body": { "ops": [{ "insert": "\n", "attributes": { "header": 1, "code-block": true } }] }
     }
   ]
 }

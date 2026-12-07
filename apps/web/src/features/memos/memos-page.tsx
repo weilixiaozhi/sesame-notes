@@ -853,7 +853,7 @@ function MemoEntryDialog({
           )}
           {invalid && (
             <p role="alert" className="error-text">
-              正文格式超出支持范围，请把缩进控制在 5 级以内。
+              正文包含暂不支持的格式，请调整后重试。
             </p>
           )}
           {validationError && (

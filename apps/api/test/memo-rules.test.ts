@@ -7,17 +7,56 @@ const vectors = JSON.parse(
 ) as { valid: Array<{ id: string; body: unknown }>; invalid: Array<{ id: string; body: unknown }> };
 
 describe('备忘录 delta_v1 共享黄金向量', () => {
-  it.each([vectors.valid[0]!, vectors.valid[2]!, vectors.valid[3]!])('保留 $id 的原始输入', ({ body }) => {
+  it.each(vectors.valid)('接受 $id 并保留原始输入', ({ body }) => {
     const before = JSON.stringify(body);
-    validateMemoDelta(body);
+    expect(() => validateMemoDelta(body)).not.toThrow();
     expect(JSON.stringify(body)).toBe(before);
   });
-  it.each([vectors.invalid[0]!, vectors.invalid[6]!, vectors.invalid[8]!, vectors.invalid[13]!, vectors.invalid[23]!])(
-    '拒绝 $id，错误不含输入',
-    ({ body }) => {
-      expect(() => validateMemoDelta(body)).toThrow('备忘录正文格式无效');
-    },
-  );
+  it.each(vectors.invalid)('拒绝 $id，错误不含输入', ({ body }) => {
+    expect(() => validateMemoDelta(body)).toThrow('备忘录正文格式无效');
+  });
+});
+
+describe('备忘录富文本属性边界', () => {
+  const body = (attributes: Record<string, unknown>) => ({
+    ops: [{ insert: 'x', attributes }, { insert: '\n' }],
+  });
+  const line = (attributes: Record<string, unknown>) => ({
+    ops: [{ insert: '\n', attributes }],
+  });
+
+  it('链接长度上限为 2048 个 UTF-16 单元', () => {
+    const prefix = 'https://example.com/';
+    expect(() => validateMemoDelta(body({ link: prefix + 'a'.repeat(2048 - prefix.length) }))).not.toThrow();
+    expect(() => validateMemoDelta(body({ link: prefix + 'a'.repeat(2049 - prefix.length) }))).toThrow(
+      '备忘录正文格式无效',
+    );
+  });
+
+  it('拒绝非法颜色、字号、链接与段落组合', () => {
+    for (const attributes of [
+      { color: '#fff' },
+      { color: '#GGGGGG' },
+      { background: '#123' },
+      { size: '13' },
+      { size: 16 },
+      { link: 'javascript:alert(1)' },
+      { link: '/relative' },
+      { link: '//example.com' },
+      { link: 'https://' },
+    ]) {
+      expect(() => validateMemoDelta(body(attributes))).toThrow('备忘录正文格式无效');
+    }
+    for (const attributes of [
+      { align: 'middle' },
+      { header: 1, blockquote: true },
+      { list: 'bullet', 'code-block': true },
+      { blockquote: true, 'code-block': true },
+      { 'code-block': 'python' },
+    ]) {
+      expect(() => validateMemoDelta(line(attributes))).toThrow('备忘录正文格式无效');
+    }
+  });
 });
 
 describe('备忘录正文图片引用', () => {

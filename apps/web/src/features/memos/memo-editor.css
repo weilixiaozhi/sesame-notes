@@ -4,6 +4,63 @@
   content: attr(data-label);
 }
 
+/* 字号选择器展示像素值，标签保持“字号”语义。 */
+.memo-editor .ql-snow .ql-picker.ql-size .ql-picker-label::before {
+  content: attr(data-label);
+}
+.memo-editor .ql-snow .ql-picker.ql-size .ql-picker-item::before {
+  content: attr(data-value);
+}
+
+/* 固定字号枚举对应 Quill 的行内 class。 */
+.memo-editor .ql-editor .ql-size-12 {
+  font-size: 12px;
+}
+.memo-editor .ql-editor .ql-size-14 {
+  font-size: 14px;
+}
+.memo-editor .ql-editor .ql-size-16 {
+  font-size: 16px;
+}
+.memo-editor .ql-editor .ql-size-18 {
+  font-size: 18px;
+}
+.memo-editor .ql-editor .ql-size-20 {
+  font-size: 20px;
+}
+.memo-editor .ql-editor .ql-size-24 {
+  font-size: 24px;
+}
+.memo-editor .ql-editor .ql-size-28 {
+  font-size: 28px;
+}
+.memo-editor .ql-editor .ql-size-32 {
+  font-size: 32px;
+}
+
+/* 行内代码与代码块使用等宽字体和浅灰底色。 */
+.memo-editor .ql-editor .ql-code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: #f2f2f2;
+  font-family: Consolas, 'Courier New', monospace;
+}
+.memo-editor .ql-editor .ql-code-block-container {
+  border-radius: var(--radius);
+  background: #f2f2f2;
+}
+
+/* 格式按钮较多，工具栏按行折行而不是溢出容器。 */
+.memo-editor .ql-toolbar.ql-snow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.memo-editor .ql-toolbar.ql-snow .ql-formats {
+  margin-right: 4px;
+}
+
 /* 图片入口位于工具栏上方，失败提示与按钮同排显示。 */
 .memo-image-toolbar {
   display: flex;

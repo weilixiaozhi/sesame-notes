@@ -44,6 +44,32 @@ const imageEntry: MemoEntry = {
   },
 };
 
+/** 覆盖全部新增行内与段落格式，Markdown、DOM、Word 共用。 */
+const styledEntry: MemoEntry = {
+  ...entry,
+  title: '富文本',
+  body: {
+    ops: [
+      { insert: '标题' },
+      { insert: '\n', attributes: { header: 1, align: 'center' } },
+      { insert: '加粗', attributes: { bold: true } },
+      { insert: '斜体', attributes: { italic: true } },
+      { insert: '下划线', attributes: { underline: true } },
+      { insert: '删除线', attributes: { strike: true } },
+      { insert: '行内代码', attributes: { code: true } },
+      { insert: '红字', attributes: { color: '#d93025' } },
+      { insert: '黄底', attributes: { background: '#fff59d' } },
+      { insert: '大字', attributes: { size: '24' } },
+      { insert: '链接', attributes: { link: 'https://example.com/a?b=1&c=2' } },
+      { insert: '\n' },
+      { insert: '引用' },
+      { insert: '\n', attributes: { blockquote: true, align: 'right' } },
+      { insert: 'code' },
+      { insert: '\n', attributes: { 'code-block': true } },
+    ],
+  },
+};
+
 /** 从生成的真实 ZIP 中读取指定条目的原始字节，兼容压缩或未压缩的条目。 */
 function unzipEntry(bytes: Uint8Array, name: string): Uint8Array {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -154,5 +180,62 @@ describe('备忘录文档导出', () => {
     const webpXml = new TextDecoder().decode(unzipEntry(webp, 'word/document.xml'));
     expect(webpXml).toContain('[图片]');
     expect(webpXml).not.toContain('<w:drawing');
+  });
+
+  it('Markdown 只保留可表达样式，丢弃颜色、底纹、字号与对齐', () => {
+    const markdown = memoMarkdown(styledEntry);
+    expect(markdown).toContain('# 标题');
+    expect(markdown).toContain('**加粗**');
+    expect(markdown).toContain('*斜体*');
+    expect(markdown).toContain('~~删除线~~');
+    expect(markdown).toContain('`行内代码`');
+    expect(markdown).toContain('[链接](https://example.com/a?b=1&c=2)');
+    expect(markdown).toContain('> 引用');
+    expect(markdown).toContain('```\ncode\n```');
+    expect(markdown).not.toContain('__');
+    expect(markdown).not.toContain('d93025');
+    expect(markdown).not.toContain('fff59d');
+    expect(markdown).not.toContain('font-size');
+    expect(markdown).not.toContain('text-align');
+  });
+
+  it('打印与图片文档呈现全部行内样式、对齐、引用、代码块与链接', () => {
+    const node = memoDocumentNode(document, styledEntry);
+    const heading = Array.from(node.querySelectorAll('h1')).find((item) => item.textContent === '标题');
+    expect(heading?.style.textAlign).toBe('center');
+    expect(node.querySelector('em')?.textContent).toBe('斜体');
+    expect(node.querySelector('u')?.textContent).toBe('下划线');
+    expect(node.querySelector('s')?.textContent).toBe('删除线');
+    expect(node.querySelector('code')?.textContent).toBe('行内代码');
+    const span = (text: string) => Array.from(node.querySelectorAll('span')).find((item) => item.textContent === text);
+    expect(span('红字')?.style.color).toContain('217');
+    expect(span('黄底')?.style.background).toContain('255');
+    expect(span('大字')?.style.fontSize).toBe('24px');
+    const link = node.querySelector('a');
+    expect(link?.getAttribute('href')).toBe('https://example.com/a?b=1&c=2');
+    expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(node.querySelector('pre')?.textContent).toBe('code');
+    const quote = Array.from(node.querySelectorAll('p')).find((item) => item.textContent === '引用');
+    expect(quote?.style.borderLeft).toContain('3px');
+    expect(node.textContent).not.toContain('<script>');
+  });
+
+  it('Word 输出斜体、下划线、删除线、颜色、底纹、字号、对齐、链接与代码块', async () => {
+    const bytes = await blobBytes(await memoDocx(styledEntry));
+    const xml = new TextDecoder().decode(unzipEntry(bytes, 'word/document.xml'));
+    expect(xml).toContain('<w:i/>');
+    expect(xml).toContain('<w:u ');
+    expect(xml).toContain('<w:strike/>');
+    expect(xml).toContain('w:color w:val="D93025"');
+    expect(xml).toContain('w:fill="FFF59D"');
+    expect(xml).toContain('w:sz w:val="36"');
+    expect(xml).toContain('w:jc w:val="center"');
+    expect(xml).toContain('<w:hyperlink ');
+    expect(xml).toContain('<w:pBdr>');
+    expect(xml).toContain('w:fill="F2F2F2"');
+    expect(xml).toContain('w:ascii="Consolas"');
+    const rels = new TextDecoder().decode(unzipEntry(bytes, 'word/_rels/document.xml.rels'));
+    expect(rels).toContain('TargetMode="External"');
+    expect(rels).toContain('https://example.com/a?b=1&amp;c=2');
   });
 });

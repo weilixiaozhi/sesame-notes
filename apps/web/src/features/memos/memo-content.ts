@@ -4,11 +4,57 @@ import type { components } from '@sesame-notes/api-client';
 export type MemoEntry = components['schemas']['MemoEntry'];
 export type MemoBook = components['schemas']['MemoBook'];
 
+/** 行内颜色与高亮只接受六位十六进制值，导出时不需要再做颜色名解析。 */
+const memoColorPattern = /^#[0-9a-f]{6}$/i;
+/** 字号是固定枚举，三端渲染与导出共用同一组取值。 */
+export const memoTextSizes = ['12', '14', '16', '18', '20', '24', '28', '32'] as const;
+/** 链接长度上限，按 UTF-16 单元计算。 */
+export const memoLinkMaxLength = 2048;
+const memoLinkProtocol = /^https?:\/\//i;
+/** 段落格式只附着在换行上，这些键不允许出现在带文字的操作里。 */
+const memoBlockKeys = ['header', 'list', 'indent', 'align', 'blockquote', 'code-block'] as const;
+/** 标题、列表、引用与代码块描述同一行的段落类型，一行只能命中一种。 */
+const memoExclusiveBlockKeys = ['header', 'list', 'blockquote', 'code-block'] as const;
+
+/** 逐字符拒绝空白与控制字符，避免控制字符进入链接注解或文件关系。 */
+function hasForbiddenLinkCharacter(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0)!;
+    if (code <= 0x20 || code === 0x7f || /\s/u.test(character)) return true;
+  }
+  return false;
+}
+
+/** 校验 http/https 链接：必须有主机部分，不允许空白或控制字符。 */
+export function isMemoLink(value: string): boolean {
+  if (value.length === 0 || value.length > memoLinkMaxLength) return false;
+  if (!memoLinkProtocol.test(value)) return false;
+  if (hasForbiddenLinkCharacter(value)) return false;
+  const host = value.slice(value.indexOf('://') + 3).split(/[/?#]/, 1)[0];
+  return host !== undefined && host.length > 0;
+}
+
 const attributesSchema = z.strictObject({
   bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  underline: z.boolean().optional(),
+  strike: z.boolean().optional(),
+  code: z.boolean().optional(),
+  link: z
+    .string()
+    .max(memoLinkMaxLength)
+    .refine((value) => isMemoLink(value))
+    .optional(),
+  color: z.string().regex(memoColorPattern).optional(),
+  background: z.string().regex(memoColorPattern).optional(),
+  size: z.enum(memoTextSizes).optional(),
   header: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   list: z.enum(['ordered', 'bullet', 'checked', 'unchecked']).optional(),
   indent: z.number().int().min(0).max(5).optional(),
+  align: z.enum(['left', 'center', 'right', 'justify']).optional(),
+  blockquote: z.boolean().optional(),
+  // Web 端 Quill 以 'plain' 表示无语法高亮的代码块，移动端写入布尔值。
+  'code-block': z.union([z.literal(true), z.literal('plain')]).optional(),
 });
 /** 图片引用只保存客户端生成的媒体标识，正文不承载地址或字节。 */
 /** 图片引用：媒体标识 + 可选显示比例（正文宽度百分比），缺省占满整行。 */
@@ -25,8 +71,8 @@ const textOpSchema = z
   .refine(
     (op) =>
       !op.attributes ||
-      ((!('header' in op.attributes) || !('list' in op.attributes)) &&
-        (!['header', 'list', 'indent'].some((key) => key in op.attributes!) || /^\n+$/.test(op.insert))),
+      (memoExclusiveBlockKeys.filter((key) => key in op.attributes!).length <= 1 &&
+        (!memoBlockKeys.some((key) => key in op.attributes!) || /^\n+$/.test(op.insert))),
   );
 /** 图片 op 是严格单键对象，不能携带段落属性或尺寸信息。 */
 const imageOpSchema = z.strictObject({ insert: z.strictObject({ memo_image: memoImageValueSchema }) });

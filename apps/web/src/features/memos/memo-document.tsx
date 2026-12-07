@@ -8,12 +8,28 @@ import { loadMemoImage, readBlobBytes, type MemoImageLoader } from './memo-media
 import { downloadText, exportFileName } from '../../lib/transfer/download';
 
 /** 段落片段只保存文字或图片引用，图片字节在导出时按需加载。 */
-type ParagraphRun = { type: 'text'; text: string; bold: boolean } | { type: 'image'; mediaId: string };
+type TextRun = {
+  type: 'text';
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  code: boolean;
+  link?: string;
+  color?: string;
+  background?: string;
+  size?: string;
+};
+type ParagraphRun = TextRun | { type: 'image'; mediaId: string };
 type Paragraph = {
   runs: ParagraphRun[];
   header?: number;
   list?: string;
   indent: number;
+  align?: string;
+  blockquote: boolean;
+  codeBlock: boolean;
   ordinal?: number;
 };
 
@@ -31,13 +47,30 @@ export function memoParagraphs(entry: MemoEntry): Paragraph[] {
     const attributes = 'attributes' in op ? op.attributes : undefined;
     const parts = insert.split('\n');
     parts.forEach((text, index) => {
-      if (text) runs.push({ type: 'text', text, bold: attributes?.bold === true });
+      if (text) {
+        runs.push({
+          type: 'text',
+          text,
+          bold: attributes?.bold === true,
+          italic: attributes?.italic === true,
+          underline: attributes?.underline === true,
+          strike: attributes?.strike === true,
+          code: attributes?.code === true,
+          link: attributes?.link,
+          color: attributes?.color,
+          background: attributes?.background,
+          size: attributes?.size,
+        });
+      }
       if (index < parts.length - 1) {
         result.push({
           runs,
           header: attributes?.header,
           list: attributes?.list,
           indent: attributes?.indent ?? 0,
+          align: attributes?.align,
+          blockquote: attributes?.blockquote === true,
+          codeBlock: attributes?.['code-block'] != null,
         });
         runs = [];
       }
@@ -59,7 +92,58 @@ function markdownText(text: string): string {
     .replaceAll('>', '&gt;')
     .replace(/[\\`*_[\]{}()#+.!|~-]/g, '\\$&');
 }
-/** 普通笔记保留粗体与列表，账号卡片按字段顺序导出。 */
+
+/** 行内代码使用比内容更长的反引号围栏，首尾空白通过一层空格保留。 */
+function markdownCode(text: string): string {
+  let fenceLength = 1;
+  for (const match of text.matchAll(/`+/g)) {
+    if (match[0].length >= fenceLength) fenceLength = match[0].length + 1;
+  }
+  const fence = '`'.repeat(fenceLength);
+  const pad = /^[` ]|[` ]$|^\s*$/.test(text);
+  return pad ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`;
+}
+
+/** 链接地址中的括号与尖括号先编码，避免破坏 Markdown 链接边界。 */
+function markdownLinkUrl(url: string): string {
+  return url.replaceAll('(', '%28').replaceAll(')', '%29').replaceAll('<', '%3C').replaceAll('>', '%3E');
+}
+
+/** 行内样式只输出 Markdown 能表达的粗体、斜体、删除线、代码与链接。 */
+function markdownInline(run: TextRun): string {
+  if (run.code) return markdownCode(run.text);
+  const escaped = markdownText(run.text);
+  if (!escaped.trim()) return escaped;
+  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(escaped);
+  if (!match) return escaped;
+  let body = match[2]!;
+  if (run.bold) body = `**${body}**`;
+  if (run.italic) body = `*${body}*`;
+  if (run.strike) body = `~~${body}~~`;
+  const styled = `${match[1]}${body}${match[3]}`;
+  return run.link ? `[${styled}](${markdownLinkUrl(run.link)})` : styled;
+}
+
+/** 代码块内取纯文字；Markdown 不使用代码块的行内样式。 */
+function codeBlockText(paragraph: Paragraph): string {
+  return paragraph.runs
+    .filter((run): run is TextRun => run.type === 'text')
+    .map((run) => run.text)
+    .join('');
+}
+
+/** 围栏长度必须大于正文中最长的反引号串。 */
+function codeFence(paragraphs: Paragraph[], start: number): string {
+  let longest = 2;
+  for (let index = start; index < paragraphs.length && paragraphs[index]?.codeBlock; index++) {
+    for (const match of codeBlockText(paragraphs[index]!).matchAll(/`+/g)) {
+      if (match[0].length > longest) longest = match[0].length;
+    }
+  }
+  return '`'.repeat(longest + 1);
+}
+
+/** 普通笔记保留可表达的格式，无法表达的样式直接丢弃。 */
 export function memoMarkdown(entry: MemoEntry): string {
   let result = `# ${markdownText(entry.title || '无标题备忘录')}\n\n`;
   if (entry.book_type === 'credentials')
@@ -67,29 +151,43 @@ export function memoMarkdown(entry: MemoEntry): string {
       .parse(entry.body)
       .fields.map((field) => `## ${markdownText(field.label)}\n\n${markdownText(field.value)}\n`)
       .join('\n');
-  else
-    result += memoParagraphs(entry)
-      .map((paragraph) => {
-        const text = paragraph.runs
-          .map((run) => {
-            if (run.type === 'image') return '[图片]';
-            return run.bold ? `**${markdownText(run.text)}**` : markdownText(run.text);
-          })
-          .join('');
-        const marker = paragraph.header
-          ? `${'#'.repeat(paragraph.header)} `
-          : paragraph.list === 'ordered'
-            ? `${paragraph.ordinal}. `
-            : paragraph.list === 'checked'
-              ? '- [x] '
-              : paragraph.list === 'unchecked'
-                ? '- [ ] '
-                : paragraph.list === 'bullet'
-                  ? '- '
-                  : '';
-        return `${'  '.repeat(paragraph.indent)}${marker}${text}`;
-      })
-      .join('\n\n');
+  else {
+    const paragraphs = memoParagraphs(entry);
+    const blocks: string[] = [];
+    for (let index = 0; index < paragraphs.length; index++) {
+      const paragraph = paragraphs[index]!;
+      if (paragraph.codeBlock) {
+        const code: string[] = [];
+        while (index < paragraphs.length && paragraphs[index]?.codeBlock) {
+          code.push(codeBlockText(paragraphs[index]!));
+          index++;
+        }
+        index--;
+        const fence = codeFence(paragraphs, index - code.length + 1);
+        blocks.push(`${fence}\n${code.join('\n')}\n${fence}`);
+        continue;
+      }
+      let text = paragraph.runs.map((run) => (run.type === 'image' ? '[图片]' : markdownInline(run))).join('');
+      if (paragraph.blockquote) {
+        blocks.push(`> ${text}`);
+        continue;
+      }
+      const marker = paragraph.header
+        ? `${'#'.repeat(paragraph.header)} `
+        : paragraph.list === 'ordered'
+          ? `${paragraph.ordinal}. `
+          : paragraph.list === 'checked'
+            ? '- [x] '
+            : paragraph.list === 'unchecked'
+              ? '- [ ] '
+              : paragraph.list === 'bullet'
+                ? '- '
+                : '';
+      if (!text && !paragraph.list) text = '<br>';
+      blocks.push(`${'  '.repeat(paragraph.indent)}${marker}${text}`);
+    }
+    result += blocks.join('\n\n');
+  }
   return `${result}\n`;
 }
 
@@ -133,9 +231,30 @@ export function memoDocumentNode(
       container.append(section);
     }
   } else {
-    for (const paragraph of memoParagraphs(entry)) {
+    const paragraphs = memoParagraphs(entry);
+    for (let index = 0; index < paragraphs.length; index++) {
+      const paragraph = paragraphs[index]!;
+      if (paragraph.codeBlock) {
+        const lines: string[] = [];
+        while (index < paragraphs.length && paragraphs[index]?.codeBlock) {
+          lines.push(codeBlockText(paragraphs[index]!));
+          index++;
+        }
+        index--;
+        const pre = document.createElement('pre');
+        pre.style.cssText =
+          'font-family:Consolas,"Courier New",monospace;background:#f2f2f2;padding:10px 12px;border-radius:4px;white-space:pre-wrap;margin:10px 0;font-size:14px;line-height:1.5;';
+        pre.textContent = lines.join('\n');
+        container.append(pre);
+        continue;
+      }
       const element = document.createElement(paragraph.header ? `h${paragraph.header}` : 'p');
-      element.style.cssText = `white-space:pre-wrap;line-height:1.65;margin:10px 0 10px ${paragraph.indent * 24}px;font-size:${paragraph.header === 1 ? 26 : paragraph.header === 2 ? 22 : paragraph.header === 3 ? 18 : 16}px;`;
+      const textAlign =
+        paragraph.align === 'center' || paragraph.align === 'right' || paragraph.align === 'justify'
+          ? paragraph.align
+          : 'left';
+      const quote = paragraph.blockquote ? 'border-left:3px solid #ccc;padding-left:12px;color:#555;' : '';
+      element.style.cssText = `white-space:pre-wrap;line-height:1.65;margin:10px 0 10px ${paragraph.indent * 24}px;font-size:${paragraph.header === 1 ? 26 : paragraph.header === 2 ? 22 : paragraph.header === 3 ? 18 : 16}px;text-align:${textAlign};${quote}`;
       element.append(document.createTextNode(listMarker(paragraph)));
       for (const run of paragraph.runs) {
         if (run.type === 'image') {
@@ -152,8 +271,42 @@ export function memoDocumentNode(
           element.append(image);
           continue;
         }
-        const span = document.createElement(run.bold ? 'strong' : 'span');
+        const span = document.createElement(
+          run.link
+            ? 'a'
+            : run.code
+              ? 'code'
+              : run.bold
+                ? 'strong'
+                : run.italic
+                  ? 'em'
+                  : run.underline
+                    ? 'u'
+                    : run.strike
+                      ? 's'
+                      : 'span',
+        );
         span.textContent = run.text;
+        const decorations = [run.underline || run.link ? 'underline' : '', run.strike ? 'line-through' : ''].filter(
+          Boolean,
+        );
+        const color = run.color ?? (run.link ? '#1a73e8' : '');
+        span.style.cssText = [
+          run.bold ? 'font-weight:700' : '',
+          run.italic ? 'font-style:italic' : '',
+          decorations.length ? `text-decoration:${decorations.join(' ')}` : '',
+          color ? `color:${color}` : '',
+          run.background ? `background:${run.background}` : run.code ? 'background:#f2f2f2' : '',
+          run.size ? `font-size:${run.size}px` : '',
+          run.code ? 'font-family:Consolas,"Courier New",monospace' : '',
+        ]
+          .filter(Boolean)
+          .join(';');
+        if (run.link) {
+          span.setAttribute('href', run.link);
+          span.setAttribute('target', '_blank');
+          span.setAttribute('rel', 'noopener noreferrer');
+        }
         element.append(span);
       }
       if (!paragraph.runs.length) element.append(document.createElement('br'));
@@ -282,10 +435,16 @@ export async function memoDocx(
     Paragraph: WordParagraph,
     TextRun,
     ImageRun,
+    ExternalHyperlink,
     HeadingLevel,
+    AlignmentType,
+    BorderStyle,
+    ShadingType,
+    UnderlineType,
     Packer,
   } = await import('docx');
   const font = { ascii: 'Arial', hAnsi: 'Arial', eastAsia: 'Microsoft YaHei' };
+  const codeFont = { ascii: 'Consolas', hAnsi: 'Consolas', eastAsia: 'Consolas' };
   const images =
     entry.book_type === 'normal'
       ? await loadDocxImages(entry, options.loadImage ?? loadMemoImage, options.signal)
@@ -311,29 +470,63 @@ export async function memoDocx(
       );
     }
   } else {
-    for (const paragraph of memoParagraphs(entry))
+    for (const paragraph of memoParagraphs(entry)) {
+      const alignment =
+        paragraph.align === 'center'
+          ? AlignmentType.CENTER
+          : paragraph.align === 'right'
+            ? AlignmentType.RIGHT
+            : paragraph.align === 'justify'
+              ? AlignmentType.JUSTIFIED
+              : undefined;
       children.push(
         new WordParagraph({
           heading: paragraph.header
             ? [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3][paragraph.header - 1]
             : undefined,
-          indent: { left: paragraph.indent * 360 },
-          spacing: { after: 160 },
+          alignment,
+          indent: { left: (paragraph.blockquote ? 720 : 0) + paragraph.indent * 360 },
+          // 代码块连续行不追加段后间距，浅灰底纹才能连成一整块。
+          spacing: { after: paragraph.codeBlock ? 0 : 160 },
+          shading: paragraph.codeBlock ? { type: ShadingType.CLEAR, color: 'auto', fill: 'F2F2F2' } : undefined,
+          border: paragraph.blockquote
+            ? { left: { style: BorderStyle.SINGLE, size: 12, color: 'CCCCCC', space: 8 } }
+            : undefined,
           children: [
             new TextRun({ text: listMarker(paragraph), font }),
             ...paragraph.runs.map((run) => {
-              if (run.type === 'text') return new TextRun({ text: run.text, bold: run.bold, font });
-              const image = images.get(run.mediaId);
-              if (!image) return new TextRun({ text: '[图片]', font });
-              return new ImageRun({
-                type: image.type,
-                data: image.data,
-                transformation: docxImageSize(image.width, image.height),
+              if (run.type === 'image') {
+                const image = images.get(run.mediaId);
+                if (!image) return new TextRun({ text: '[图片]', font });
+                return new ImageRun({
+                  type: image.type,
+                  data: image.data,
+                  transformation: docxImageSize(image.width, image.height),
+                });
+              }
+              const code = run.code || paragraph.codeBlock;
+              const color = run.color ? run.color.slice(1).toUpperCase() : run.link ? '1A73E8' : undefined;
+              const textRun = new TextRun({
+                text: run.text,
+                font: code ? codeFont : font,
+                bold: run.bold,
+                italics: run.italic,
+                strike: run.strike,
+                color,
+                size: run.size ? Math.round(Number(run.size) * 1.5) : undefined,
+                underline: run.underline || run.link ? { type: UnderlineType.SINGLE } : undefined,
+                shading: run.background
+                  ? { type: ShadingType.CLEAR, color: 'auto', fill: run.background.slice(1).toUpperCase() }
+                  : code
+                    ? { type: ShadingType.CLEAR, color: 'auto', fill: 'F2F2F2' }
+                    : undefined,
               });
+              return run.link ? new ExternalHyperlink({ link: run.link, children: [textRun] }) : textRun;
             }),
           ],
         }),
       );
+    }
   }
   const document = new WordDocument({
     styles: { default: { document: { run: { font, size: 22 } } } },
