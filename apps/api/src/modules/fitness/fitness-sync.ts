@@ -10,13 +10,20 @@ import { isStrictTimestamp } from '../../shared/contracts/scalars.js';
 import type { SyncTransaction } from '../../shared/sync-transaction.js';
 import { createChange } from '../sync-events/index.js';
 import { uuidV5 } from '../../shared/uuid.js';
+import { CURRENT_CLIENT_LEVEL } from '../../shared/compat/client-level.js';
+import {
+  mergeFitnessPayload,
+  projectFitnessPayload,
+  type FitnessEntityType as FitnessWireEntityType,
+} from '../../shared/compat/fitness.js';
 import { fitnessPayloadSchemas, type FitnessEntityType } from './fitness-schemas.js';
 import { validateFitnessPayload, validateFitnessTransition } from './fitness-rules.js';
 import { officialExerciseIds } from './official-fitness.js';
 
-export function fitnessSnapshot(row: FitnessEntity, space: FitnessSpace) {
+/** 健身实体权威快照：载荷按客户端能力级别投影，协议元数据始终保留。 */
+export function fitnessSnapshot(row: FitnessEntity, space: FitnessSpace, level: number) {
   return {
-    ...(row.payload as Prisma.JsonObject),
+    ...(projectFitnessPayload(row.entityType as FitnessWireEntityType, row.payload, level) as Prisma.JsonObject),
     id: row.id,
     fitness_space_id: space.id,
     sync_id: space.syncId,
@@ -30,6 +37,7 @@ export async function applyFitnessChange(
   tx: SyncTransaction,
   auth: { userId: string; deviceId: string },
   change: SyncMutationEnvelope,
+  clientLevel: number,
 ) {
   if (
     !change.fitness_space_id ||
@@ -88,7 +96,7 @@ export async function applyFitnessChange(
     change_id: null,
     current_revision: current?.revision ?? 0,
     current_deleted: !current || current.deletedAt !== null,
-    current_entity: current ? fitnessSnapshot(current, space) : null,
+    current_entity: current ? fitnessSnapshot(current, space, clientLevel) : null,
     ...(message ? { message } : {}),
   });
   if (current?.deletedAt && change.action === 'delete' && Object.keys(change.payload).length === 0) {
@@ -100,7 +108,7 @@ export async function applyFitnessChange(
       type,
       current.id,
       'delete',
-      fitnessSnapshot(current, space),
+      fitnessSnapshot(current, space, CURRENT_CLIENT_LEVEL),
       new Date(),
       null,
       change.mutation_id,
@@ -178,7 +186,7 @@ export async function applyFitnessChange(
       if (blocking)
         return {
           ...conflict('已有进行中训练，请保留本地分支并处理冲突'),
-          blocking_entity: fitnessSnapshot(blocking, space),
+          blocking_entity: fitnessSnapshot(blocking, space, clientLevel),
         };
     }
     if (
@@ -190,7 +198,13 @@ export async function applyFitnessChange(
     )
       return conflict('该计划安排已经生成或删除，不可重复创建');
     const data = {
-      payload: change.payload as Prisma.InputJsonObject,
+      // CAS 通过后按能力级别合并：当前字段采用本次提交，未来字段与未登记键保留云端值。
+      payload: mergeFitnessPayload(
+        type,
+        current ? (current.payload as Record<string, unknown>) : null,
+        change.payload,
+        clientLevel,
+      ) as Prisma.InputJsonObject,
       status,
       occurrenceKey,
       updatedAt: new Date(change.payload.updated_at as string),
@@ -221,7 +235,7 @@ export async function applyFitnessChange(
     type,
     saved.id,
     saved.deletedAt ? 'delete' : 'upsert',
-    fitnessSnapshot(saved, space),
+    fitnessSnapshot(saved, space, CURRENT_CLIENT_LEVEL),
     now,
     null,
     change.mutation_id,

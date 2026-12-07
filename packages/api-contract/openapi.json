@@ -171,6 +171,11 @@
             "type": "string",
             "example": "056cf10d-2d59-599c-9d97-6749e866aa52"
           },
+          "id": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "example": "018f7f95-4b8a-4f5e-8d0c-2ebf4682c761"
+          },
           "amount": {
             "pattern": "^(?:0\\.(?:[0-9]{0,9}[1-9])|[1-9][0-9]{0,27}(?:\\.[0-9]{0,9}[1-9])?)$",
             "maxLength": 39,
@@ -23998,6 +24003,13 @@
                             "amount"
                           ],
                           "properties": {
+                            "id": {
+                              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                              "examples": [
+                                "018f7f95-4b8a-4f5e-8d0c-2ebf4682c761"
+                              ],
+                              "type": "string"
+                            },
                             "member_id": {
                               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
                               "examples": [
@@ -24308,6 +24320,13 @@
                             "amount"
                           ],
                           "properties": {
+                            "id": {
+                              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                              "examples": [
+                                "018f7f95-4b8a-4f5e-8d0c-2ebf4682c761"
+                              ],
+                              "type": "string"
+                            },
                             "member_id": {
                               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
                               "examples": [
@@ -31099,6 +31118,13 @@
                                               "amount"
                                             ],
                                             "properties": {
+                                              "id": {
+                                                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                                                "examples": [
+                                                  "018f7f95-4b8a-4f5e-8d0c-2ebf4682c761"
+                                                ],
+                                                "type": "string"
+                                              },
                                               "member_id": {
                                                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
                                                 "examples": [
@@ -31867,6 +31893,13 @@
                                                             "amount"
                                                           ],
                                                           "properties": {
+                                                            "id": {
+                                                              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                                                              "examples": [
+                                                                "018f7f95-4b8a-4f5e-8d0c-2ebf4682c761"
+                                                              ],
+                                                              "type": "string"
+                                                            },
                                                             "member_id": {
                                                               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
                                                               "examples": [
@@ -52924,6 +52957,13 @@
                                   "amount"
                                 ],
                                 "properties": {
+                                  "id": {
+                                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                                    "examples": [
+                                      "018f7f95-4b8a-4f5e-8d0c-2ebf4682c761"
+                                    ],
+                                    "type": "string"
+                                  },
                                   "member_id": {
                                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
                                     "examples": [

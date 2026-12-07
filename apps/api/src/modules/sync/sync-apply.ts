@@ -4,7 +4,7 @@ import type { Prisma } from '@prisma/client';
 import { ApiError } from '../../shared/errors.js';
 import { identifySyncMutation } from '../../shared/sync-mutation.js';
 import { createChange } from '../sync-events/index.js';
-import { getLedgerWriteAccess, mapTransaction } from '../accounting/index.js';
+import { getLedgerWriteAccess, mapTransactionForClient } from '../accounting/index.js';
 import type { PushChange, PushOutcome } from './sync-schemas.js';
 import { applyDayChange } from '../days/index.js';
 import { applyMemoChange } from '../memos/index.js';
@@ -15,6 +15,7 @@ import { applyLedgerArchive, archiveCurrentEntity, applyLedger } from './ledger-
 import { applyTransaction } from './transaction-projection.js';
 import { applyMember } from './member-projection.js';
 import { applyCategory, applyRecurring, applyRateOverride } from './catalog-projection.js';
+import { CURRENT_CLIENT_LEVEL } from '../../shared/compat/client-level.js';
 
 /** 应用一个实体变更；每个 mutation 独立事务（per-mutation 语义：一个 conflict/invalid 不阻塞同批其他实体），幂等与 revision 冲突按既定规则处理。 */
 export async function applyChange(
@@ -23,17 +24,19 @@ export async function applyChange(
   change: PushChange,
   updatedAt: Date,
   retentionMinCursor = 0n,
+  clientLevel = CURRENT_CLIENT_LEVEL,
 ): Promise<PushOutcome> {
   try {
     if (change.entity_type === 'fitness_space')
-      return await applyFitnessSpaceChange(tx, auth, change, retentionMinCursor);
-    if (Object.hasOwn(fitnessPayloadSchemas, change.entity_type)) return await applyFitnessChange(tx, auth, change);
+      return await applyFitnessSpaceChange(tx, auth, change, retentionMinCursor, clientLevel);
+    if (Object.hasOwn(fitnessPayloadSchemas, change.entity_type))
+      return await applyFitnessChange(tx, auth, change, clientLevel);
     if (change.entity_type === 'memo_book' || change.entity_type === 'memo_entry')
-      return await applyMemoChange(tx, auth, change, retentionMinCursor);
+      return await applyMemoChange(tx, auth, change, retentionMinCursor, clientLevel);
     if (change.fitness_space_id != null) throw new ApiError(400, 'INVALID_FITNESS_SCOPE', '非健身变更不能携带空间归属');
     if (change.memo_book_id != null) throw new ApiError(400, 'INVALID_MEMO_SCOPE', '非备忘录变更不能携带备忘录归属');
     if (change.entity_type === 'day_book' || change.entity_type === 'day_event')
-      return await applyDayChange(tx, auth, change, retentionMinCursor);
+      return await applyDayChange(tx, auth, change, retentionMinCursor, clientLevel);
     // 账本状态与同步身份只向当前有权限的调用者公开，幂等重放也必须通过资源授权。
     await authorizeLedgerChange(tx, auth.userId, change);
     // 在投影与同步身份校验前检查幂等：已应用的 mutation 返回首次事件的 change_id 和 revision。
@@ -78,7 +81,7 @@ export async function applyChange(
         current_entity: occurrence
           ? occurrence.deletedAt
             ? null
-            : mapTransaction(occurrence)
+            : mapTransactionForClient(occurrence, clientLevel)
           : archiveMember
             ? await archiveCurrentEntity(tx, archiveMember)
             : undefined,
@@ -86,7 +89,7 @@ export async function applyChange(
     }
     // 同步身份校验：幂等检查之后、投影之前（已送达的重复请求不重复判定）
     await assertSyncIdMatches(tx, change);
-    const result = await applyProjection(tx, auth, change, updatedAt, requestHash, retentionMinCursor);
+    const result = await applyProjection(tx, auth, change, updatedAt, requestHash, retentionMinCursor, clientLevel);
     updatedAt = result.updatedAt ?? updatedAt;
     if (result.status !== 'applied') {
       return {
@@ -202,6 +205,7 @@ async function applyProjection(
   updatedAt: Date,
   requestHash: string,
   retentionMinCursor: bigint,
+  clientLevel: number,
 ): Promise<ApplyOutcome> {
   switch (change.entity_type) {
     case 'day_book':
@@ -215,18 +219,18 @@ async function applyProjection(
     case 'fitness_preferences':
       throw new Error('日子实体必须通过独立 CAS 写边界');
     case 'ledger':
-      return applyLedger(tx, auth, change, updatedAt, retentionMinCursor);
+      return applyLedger(tx, auth, change, updatedAt, retentionMinCursor, clientLevel);
     case 'ledger_archive':
-      return applyLedgerArchive(tx, auth, change, updatedAt, requestHash);
+      return applyLedgerArchive(tx, auth, change, updatedAt, requestHash, clientLevel);
     case 'transaction':
-      return applyTransaction(tx, auth, change, updatedAt, requestHash);
+      return applyTransaction(tx, auth, change, updatedAt, requestHash, clientLevel);
     case 'category':
-      return applyCategory(tx, auth, change, updatedAt, requestHash);
+      return applyCategory(tx, auth, change, updatedAt, requestHash, clientLevel);
     case 'recurring_transaction':
-      return applyRecurring(tx, auth, change, updatedAt, requestHash);
+      return applyRecurring(tx, auth, change, updatedAt, requestHash, clientLevel);
     case 'exchange_rate_override':
-      return applyRateOverride(tx, auth, change, updatedAt);
+      return applyRateOverride(tx, auth, change, updatedAt, clientLevel);
     case 'member':
-      return applyMember(tx, auth, change, updatedAt);
+      return applyMember(tx, auth, change, updatedAt, clientLevel);
   }
 }

@@ -1,5 +1,6 @@
 import { ApiError } from '../../shared/errors.js';
-import { parseStrictTimestamp } from '../../shared/contracts/scalars.js';
+import { ANY_UUID_PATTERN, parseStrictTimestamp } from '../../shared/contracts/scalars.js';
+import { MEMO_PARAGRAPH_TYPE_ATTRIBUTES } from '../../shared/compat/memo.js';
 import { hasVisibleText } from '../../shared/text-validation.js';
 import { Value } from '@sinclair/typebox/value';
 import { Type } from '@sinclair/typebox';
@@ -23,8 +24,6 @@ const MEMO_LINK_MAX = 2048;
 const MEMO_LINK_PROTOCOL = /^https?:\/\//i;
 /** 段落格式只附着在换行上，这些键不允许出现在带文字的操作里。 */
 const MEMO_BLOCK_KEYS = ['header', 'list', 'indent', 'align', 'blockquote', 'code-block'] as const;
-/** 标题、列表、引用与代码块描述同一行的段落类型，一行只能命中一种。 */
-const MEMO_EXCLUSIVE_BLOCK_KEYS = ['header', 'list', 'blockquote', 'code-block'] as const;
 
 /** 逐字符拒绝空白与控制字符，避免控制字符进入链接注解或文件关系。 */
 function hasForbiddenLinkCharacter(value: string): boolean {
@@ -101,7 +100,7 @@ export function validateMemoDelta(value: unknown): void {
     }
     // 段落格式只归属于换行，标题、列表、引用与代码块不能同时定义同一行。
     if (MEMO_BLOCK_KEYS.some((key) => Object.hasOwn(attributes, key)) && !/^\n+$/.test(insert)) return fail();
-    if (MEMO_EXCLUSIVE_BLOCK_KEYS.filter((key) => Object.hasOwn(attributes, key)).length > 1) return fail();
+    if (MEMO_PARAGRAPH_TYPE_ATTRIBUTES.filter((key) => Object.hasOwn(attributes, key)).length > 1) return fail();
   }
   // 正文始终以文字换行结束，图片引用不能成为最后一段。
   const last = ops.at(-1) as Record<string, unknown>;
@@ -112,7 +111,7 @@ const MEMO_FIELD_MAX = 20;
 const MEMO_LABEL_MAX = 64;
 const MEMO_VALUE_MAX = 2048;
 
-/** fields_v1 只保存有名字段的键值对：字段名必须可见，值允许为空串。 */
+/** fields_v1 只保存有名字段的键值对：字段名必须可见，值允许为空串，ID 可选但必须是 UUID。 */
 export function validateMemoFields(value: unknown): Array<Record<string, unknown>> {
   const fail = (): never => {
     throw new ApiError(400, 'INVALID_MEMO_FIELDS', '账号密码字段无效');
@@ -122,9 +121,11 @@ export function validateMemoFields(value: unknown): Array<Record<string, unknown
   if (!Array.isArray(fields) || fields.length > MEMO_FIELD_MAX) return fail();
   const checked: Array<Record<string, unknown>> = [];
   for (const field of fields) {
-    if (!isObject(field) || Object.keys(field).some((key) => key !== 'label' && key !== 'value')) return fail();
-    const { label, value: text } = field;
+    if (!isObject(field) || Object.keys(field).some((key) => key !== 'label' && key !== 'value' && key !== 'id'))
+      return fail();
+    const { label, value: text, id } = field;
     if (typeof label !== 'string' || typeof text !== 'string') return fail();
+    if (id !== undefined && (typeof id !== 'string' || !new RegExp(ANY_UUID_PATTERN).test(id))) return fail();
     if (!label.isWellFormed() || !text.isWellFormed()) return fail();
     if (!hasVisibleText(label) || label.length > MEMO_LABEL_MAX || text.length > MEMO_VALUE_MAX) return fail();
     checked.push(field);

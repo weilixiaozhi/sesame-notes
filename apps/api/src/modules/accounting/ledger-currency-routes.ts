@@ -5,6 +5,7 @@ import { Type, type Static } from '@sinclair/typebox';
 import type { ApiConfig } from '../../shared/api-config.js';
 import { LedgerSchema } from '../../shared/contracts/accounting.js';
 import { AnyUuidSchema, CurrencySchema, RATE_PATTERN } from '../../shared/contracts/scalars.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
 import { decimalToCanonical } from '../../shared/decimal.js';
 import { ApiError } from '../../shared/errors.js';
 import { execute } from '../../shared/execute.js';
@@ -78,6 +79,7 @@ export function registerLedgerCurrencyRoutes(app: FastifyInstance, prisma: Prism
                       aaMode: row.aaMode as 0 | 1 | 2 | null,
                       payerMemberId: row.payerMemberId,
                       splits: row.splits.map((split) => ({
+                        id: split.id,
                         memberId: split.memberId,
                         amount: decimalToCanonical(split.amount),
                       })),
@@ -103,7 +105,11 @@ export function registerLedgerCurrencyRoutes(app: FastifyInstance, prisma: Prism
               transactionId: row.id,
               baseRevision: row.revision,
               fields: { nativeAmount: next.nativeAmount },
-              splits: next.splits,
+              splits: next.splits.map((split) => ({
+                id: split.id,
+                member_id: split.memberId,
+                amount: split.amount,
+              })),
               historyChanges: {
                 operation: 'change-ledger-currency',
                 previous_currency: ledger.currency,
@@ -111,6 +117,7 @@ export function registerLedgerCurrencyRoutes(app: FastifyInstance, prisma: Prism
                 native_amount: next.nativeAmount,
               },
               updatedAt,
+              clientLevel: requestClientLevel(request),
             });
             if (result.status !== 'applied')
               throw new ApiError(409, 'TRANSACTION_CONFLICT', '交易在换算期间发生变化，请刷新后重试');

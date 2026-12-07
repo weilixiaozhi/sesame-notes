@@ -2084,6 +2084,8 @@ export interface components {
         TransactionSplit: {
             /** @example 056cf10d-2d59-599c-9d97-6749e866aa52 */
             member_id: string;
+            /** @example 018f7f95-4b8a-4f5e-8d0c-2ebf4682c761 */
+            id?: string;
             amount: string;
         };
         Transaction: {
@@ -12780,6 +12782,8 @@ export interface operations {
                     payer_member_id?: string | null;
                     aa_mode?: "0" | "1" | "2" | null;
                     splits?: {
+                        /** @example 018f7f95-4b8a-4f5e-8d0c-2ebf4682c761 */
+                        id?: string;
                         /** @example 056cf10d-2d59-599c-9d97-6749e866aa52 */
                         member_id: string;
                         amount: string;
@@ -13018,6 +13022,8 @@ export interface operations {
                     payer_member_id?: string | null;
                     aa_mode?: "0" | "1" | "2" | null;
                     splits?: {
+                        /** @example 018f7f95-4b8a-4f5e-8d0c-2ebf4682c761 */
+                        id?: string;
                         /** @example 056cf10d-2d59-599c-9d97-6749e866aa52 */
                         member_id: string;
                         amount: string;
@@ -15827,6 +15833,8 @@ export interface operations {
                             payer_member_id?: string | null;
                             aa_mode: "0" | "1" | "2" | null;
                             splits: {
+                                /** @example 018f7f95-4b8a-4f5e-8d0c-2ebf4682c761 */
+                                id?: string;
                                 /** @example 056cf10d-2d59-599c-9d97-6749e866aa52 */
                                 member_id: string;
                                 amount: string;
@@ -15970,6 +15978,8 @@ export interface operations {
                                         payer_member_id?: string | null;
                                         aa_mode: "0" | "1" | "2" | null;
                                         splits: {
+                                            /** @example 018f7f95-4b8a-4f5e-8d0c-2ebf4682c761 */
+                                            id?: string;
                                             /** @example 056cf10d-2d59-599c-9d97-6749e866aa52 */
                                             member_id: string;
                                             amount: string;
@@ -22309,6 +22319,8 @@ export interface operations {
                         payer_member_id?: string | null;
                         aa_mode?: "0" | "1" | "2" | null;
                         splits?: {
+                            /** @example 018f7f95-4b8a-4f5e-8d0c-2ebf4682c761 */
+                            id?: string;
                             /** @example 056cf10d-2d59-599c-9d97-6749e866aa52 */
                             member_id: string;
                             amount: string;

@@ -8,6 +8,7 @@ import { authenticate, requireAuth, requireScopes, currentSessionAccess } from '
 import { ApiError } from '../../shared/errors.js';
 import { AnyUuidSchema, UuidSchema, CurrencySchema } from '../../shared/contracts/scalars.js';
 import { ErrorSchema } from '../../shared/contracts/errors.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
 import { execute } from '../../shared/execute.js';
 import { requestFingerprint } from '../../shared/request-fingerprint.js';
 import { findIdempotentReplay, storeIdempotentResult } from '../../shared/idempotency.js';
@@ -156,6 +157,7 @@ export function registerImportRoutes(app: FastifyInstance, prisma: PrismaClient,
                 // payer 解析失败会抛业务错误，此处必然非空
                 data: transactionData(ledgerId, ledger.ownerId, auth.userId, item, category, now, payerMemberId!),
                 splits: splitMembers,
+                clientLevel: requestClientLevel(request),
               });
               importedTransactionCount += 1;
             } catch (error) {

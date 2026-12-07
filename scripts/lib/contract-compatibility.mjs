@@ -80,7 +80,7 @@ function dereference(value, document) {
 }
 
 /** 判断一个取值集合是否包含于另一个，分别用于请求放宽与响应收紧。 */
-function subsetProblems(subInput, superInput, subDocument, superDocument, path, visited = new Set()) {
+function subsetProblems(subInput, superInput, subDocument, superDocument, path, visited = new Set(), options = {}) {
   const sub = dereference(subInput, subDocument);
   const sup = dereference(superInput, superDocument);
   const identity = `${JSON.stringify(stable(sub))}|${JSON.stringify(stable(sup))}`;
@@ -88,7 +88,8 @@ function subsetProblems(subInput, superInput, subDocument, superDocument, path, 
   const nextVisited = new Set(visited).add(identity);
   const problems = [];
   const fail = (reason) => problems.push(`${path}: ${reason}`);
-  const nested = (a, b, suffix) => subsetProblems(a, b, subDocument, superDocument, `${path}${suffix}`, nextVisited);
+  const nested = (a, b, suffix) =>
+    subsetProblems(a, b, subDocument, superDocument, `${path}${suffix}`, nextVisited, options);
   const alternatives = (schema) => {
     const branches = schema.anyOf ?? schema.oneOf;
     return branches && schema.nullable ? [...branches, { type: 'null' }] : branches;
@@ -160,8 +161,12 @@ function subsetProblems(subInput, superInput, subDocument, superDocument, path, 
       fail(`字段 ${key} 被禁止`);
       continue;
     }
-    if (b && typeof b === 'object')
+    if (b && typeof b === 'object') {
+      // 请求方向只要求旧请求仍可发送；新服务端新增的可选字段不会被旧请求携带。
+      // required 检查已在上方拒绝新增必填字段，这里跳过可选新增字段的类型比较。
+      if (options.request && a === undefined && !(sup.required ?? []).includes(key)) continue;
       problems.push(...nested(a && typeof a === 'object' ? a : {}, b, `.properties.${key}`));
+    }
   }
   if (sup.additionalProperties === false && sub.additionalProperties !== false) fail('额外字段范围不兼容');
   if (sup.additionalProperties && typeof sup.additionalProperties === 'object' && sub.additionalProperties !== false) {
@@ -226,7 +231,7 @@ export function findContractBreakingChanges(baseline, candidate) {
         direction === 'request'
           ? [oldSchema, newSchema, baseline, candidate]
           : [newSchema, oldSchema, candidate, baseline];
-      problems.push(...subsetProblems(...args, path));
+      problems.push(...subsetProblems(...args, path, new Set(), { request: direction === 'request' }));
     };
     for (const [path, oldPathInput] of Object.entries(baseline.paths ?? {})) {
       const oldPath = dereference(oldPathInput, baseline);

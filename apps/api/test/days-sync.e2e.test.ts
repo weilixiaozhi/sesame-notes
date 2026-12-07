@@ -74,13 +74,13 @@ function change(bookId: string, entity = bookId, options: Record<string, unknown
   };
 }
 
-/** 通过真实 push 路由提交一个 mutation，返回完整 HTTP 状态与结果。 */
-async function push(session: Session, mutation: Record<string, unknown>) {
+/** 通过真实 push 路由提交一个 mutation，返回完整 HTTP 状态与结果；headers 用于附加客户端能力级别。 */
+async function push(session: Session, mutation: Record<string, unknown>, headers: Record<string, string> = {}) {
   try {
     const response = await app.inject({
       method: 'POST',
       url: '/api/v1/sync/push',
-      headers: { authorization: `Bearer ${session.access_token}` },
+      headers: { authorization: `Bearer ${session.access_token}`, ...headers },
       payload: { device_id: session.device_id, changes: [mutation] },
     });
     return { status: response.statusCode, body: response.json<{ outcomes: Outcome[]; code?: string }>() };
@@ -123,14 +123,15 @@ function eventPayload() {
   };
 }
 
-/** 按统一分类协议读取当前账号下的同步资源。 */
-async function get(session: Session, path: string) {
+/** 按统一分类协议读取当前账号下的同步资源，headers 用于附加客户端能力级别。 */
+async function get(session: Session, path: string, headers: Record<string, string> = {}) {
   try {
     return await app.inject({
       method: 'GET',
       url: `/api/v1/sync/${path}`,
       headers: {
         authorization: `Bearer ${session.access_token}`,
+        ...headers,
       },
     });
   } catch (error) {
@@ -266,6 +267,35 @@ describe('日子服务端私有本与 CAS', () => {
         .json()
         .changes.filter((row: { day_book_id: string | null }) => row.day_book_id === first.id),
     ).toEqual([]);
+  });
+
+  it('能力级别只影响投影合并，级别 0 与级别 1 客户端都能写入并读到当前字段', async () => {
+    const owner = await register();
+    const cloud = await book(owner);
+    const eventId = randomUUID();
+    const created = await push(owner, change(cloud.id, eventId, { sync_id: cloud.syncId, payload: eventPayload() }));
+    expect(created.body.outcomes[0]).toMatchObject({ status: 'accepted', revision: 1 });
+    const legacy = (await get(owner, `day-books/full?day_book_id=${cloud.id}`)).json<{ day_events: unknown[] }>();
+    expect(legacy.day_events).toEqual([expect.objectContaining({ id: eventId, name: '生日' })]);
+    const current = (
+      await get(owner, `day-books/full?day_book_id=${cloud.id}`, { 'x-sesame-client-level': '1' })
+    ).json<{ day_events: unknown[] }>();
+    // 当前协议没有未来字段，两个级别的投影结果一致。
+    expect(current.day_events).toEqual(legacy.day_events);
+    const edited = await push(
+      owner,
+      change(cloud.id, eventId, {
+        sync_id: cloud.syncId,
+        base_revision: 1,
+        payload: { ...eventPayload(), name: '级别 1 编辑' },
+      }),
+      { 'x-sesame-client-level': '1' },
+    );
+    expect(edited.body.outcomes[0]).toMatchObject({ status: 'accepted', revision: 2 });
+    const after = (await get(owner, `day-books/full?day_book_id=${cloud.id}`, { 'x-sesame-client-level': '1' })).json<{
+      day_events: unknown[];
+    }>();
+    expect(after.day_events).toEqual([expect.objectContaining({ id: eventId, name: '级别 1 编辑', revision: 2 })]);
   });
 
   it('转换快照前置条件拦截新增子记录，父删除原子覆盖子墓碑且成功响应可以重放', async () => {

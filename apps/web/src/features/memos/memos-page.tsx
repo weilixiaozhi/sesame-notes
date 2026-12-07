@@ -36,6 +36,7 @@ import {
   hasVisibleText,
   isWellFormed,
   logMemoError,
+  memoFieldsWithIds,
   memoPreview,
   type MemoBook,
   type MemoDelta,
@@ -627,7 +628,9 @@ function MemoEntryDialog({
     ),
   );
   const [body, setBody] = useState<MemoDelta>(initial.success ? initial.data : emptyDelta);
-  const [fields, setFields] = useState<MemoFields>(initialFields.success ? initialFields.data.fields : []);
+  const [fields, setFields] = useState<MemoFields>(() =>
+    initialFields.success ? memoFieldsWithIds(initialFields.data.fields) : [],
+  );
   const [dirty, setDirty] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const [validationError, setValidationError] = useState('');
@@ -790,7 +793,7 @@ function MemoEntryDialog({
                 <span className="muted">{fields.length} / 20 个字段</span>
               </div>
               {fields.map((field, index) => (
-                <div className="credential-row" key={index}>
+                <div className="credential-row" key={field.id}>
                   <Field label={`字段 ${index + 1} 名称`}>
                     <input
                       aria-label={`字段 ${index + 1} 名称`}
@@ -842,7 +845,7 @@ function MemoEntryDialog({
                 variant="secondary"
                 disabled={fields.length >= 20 || save.isPending}
                 onClick={() => {
-                  setFields([...fields, { label: '', value: '' }]);
+                  setFields([...fields, { id: crypto.randomUUID(), label: '', value: '' }]);
                   setDirty(true);
                 }}
               >

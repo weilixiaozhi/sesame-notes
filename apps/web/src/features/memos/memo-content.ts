@@ -85,18 +85,33 @@ export const deltaSchema = z
     const last = delta.ops.at(-1);
     return typeof last?.insert === 'string' && last.insert.endsWith('\n');
   });
+/** 字段 ID 由客户端生成或由服务端按位置派生，统一使用小写 UUID 形状。 */
+const memoFieldIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const fieldsSchema = z.strictObject({
   fields: z
     .array(
       z.strictObject({
         label: z.string().min(1).max(64).refine(hasVisibleText),
         value: z.string().max(2048).refine(isWellFormed),
+        // 旧交换文件没有字段 ID，编辑与导入时按需要补齐。
+        id: z.string().regex(memoFieldIdPattern).optional(),
       }),
     )
     .max(20),
 });
 export type MemoDelta = z.infer<typeof deltaSchema>;
 export type MemoFields = z.infer<typeof fieldsSchema>['fields'];
+export type MemoField = MemoFields[number];
+
+/** 交换文件导出时去掉字段 ID，保持旧客户端可以直接导入的字段形状。 */
+export function memoFieldsForExport(fields: MemoFields): MemoFields {
+  return fields.map(({ label, value }) => ({ label, value }));
+}
+
+/** 读取服务端字段、导入旧文件或新增字段时补齐 UUID；已有 ID 原样保留。 */
+export function memoFieldsWithIds(fields: MemoFields): MemoFields {
+  return fields.map((field) => ({ ...field, id: field.id ?? crypto.randomUUID() }));
+}
 export const emptyDelta: MemoDelta = { ops: [{ insert: '\n' }] };
 
 /** 拒绝损坏的 UTF-16，避免跨端编码后正文发生变化。 */

@@ -118,6 +118,24 @@ describe('ApiClient', () => {
     expect(request.headers.get('authorization')).toBe('Bearer access-token');
   });
 
+  it('按客户端能力级别注入级别头，未配置时不发送', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async () => jsonResponse(200, { status: 'ok', request_id: 'r-level' }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const leveled = new ApiClient({ baseUrl: 'http://api.test', getAccessToken: async () => null, clientLevel: 1 });
+    const plain = new ApiClient({ baseUrl: 'http://api.test', getAccessToken: async () => null });
+
+    // 级别头必须随每个请求发送，认证端点与业务端点共用同一注入点。
+    await leveled.client.POST('/api/v1/auth/browser/refresh', { body: {} });
+    await leveled.client.GET('/api/v1/health');
+    await plain.client.GET('/api/v1/health');
+
+    expect((fetchMock.mock.calls[0]![0] as Request).headers.get('x-sesame-client-level')).toBe('1');
+    expect((fetchMock.mock.calls[1]![0] as Request).headers.get('x-sesame-client-level')).toBe('1');
+    expect((fetchMock.mock.calls[2]![0] as Request).headers.has('x-sesame-client-level')).toBe(false);
+  });
+
   it('unwrap 把合法 204 空响应视为成功', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;

@@ -41,6 +41,7 @@ export async function applyCategory(
   change: PushChange,
   updatedAt: Date,
   requestHash: string,
+  _clientLevel: number,
 ): Promise<ApplyOutcome> {
   if (change.ledger_id !== null)
     throw new ApiError(400, 'INVALID_CATEGORY_SCOPE', '分类是用户级实体，ledger_id 必须为 null');
@@ -121,6 +122,7 @@ export async function applyRecurring(
   change: PushChange,
   updatedAt: Date,
   requestHash: string,
+  _clientLevel: number,
 ): Promise<ApplyOutcome> {
   const ledgerId = requireLedgerId(change);
   const access = await getLedgerWriteAccess(tx, auth.userId, ledgerId, 'editor');
@@ -250,6 +252,7 @@ export async function applyRateOverride(
   auth: { userId: string; deviceId: string },
   change: PushChange,
   updatedAt: Date,
+  _clientLevel: number,
 ): Promise<ApplyOutcome> {
   if (change.ledger_id !== null)
     throw new ApiError(400, 'INVALID_RATE_SCOPE', '汇率覆盖是用户级实体，ledger_id 必须为 null');

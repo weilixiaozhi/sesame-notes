@@ -10,6 +10,8 @@ import { hasSyncRevisionConflict, identifySyncMutation } from '../../shared/sync
 import { uuidV5 } from '../../shared/uuid.js';
 import { authenticate, requireAuth, requireScopes, currentSessionAccess } from '../auth/index.js';
 import { createChange } from '../sync-events/index.js';
+import { requestClientLevel, CURRENT_CLIENT_LEVEL } from '../../shared/compat/client-level.js';
+import { mergeFitnessPayload, projectFitnessPayload } from '../../shared/compat/fitness.js';
 import { fitnessPayloadSchemas, type FitnessPlanPayload, type FitnessPreferencesPayload } from './fitness-schemas.js';
 import { applyFitnessChange, fitnessSnapshot } from './fitness-sync.js';
 import { validateFitnessPayload, validateFitnessTransition } from './fitness-rules.js';
@@ -73,6 +75,7 @@ export function registerFitnessPlanRoutes(app: FastifyInstance, prisma: PrismaCl
     async (request) =>
       execute(request, '保存训练计划', async () => {
         const auth = requireAuth(request);
+        const clientLevel = requestClientLevel(request);
         const { fitness_space_id: spaceId, plan_id: planId } = request.params as {
           fitness_space_id: string;
           plan_id: string;
@@ -95,7 +98,8 @@ export function registerFitnessPlanRoutes(app: FastifyInstance, prisma: PrismaCl
           const identity = await identifySyncMutation(tx, auth, commandIdentity);
           if (identity.duplicate)
             return {
-              plan: identity.duplicate.payload,
+              // 重放返回首次提交快照，读取前同样按客户端能力级别投影。
+              plan: projectFitnessPayload('fitness_plan', identity.duplicate.payload, clientLevel),
               generated_count: 0,
               removed_count: 0,
               // 重放使用首次提交快照，不能把尚未补齐的历史周期标记为完成。
@@ -117,18 +121,23 @@ export function registerFitnessPlanRoutes(app: FastifyInstance, prisma: PrismaCl
               : { plan: structuredClone(previous!), restart: false };
           // 官方计划导入的模板副本与计划在同一事务创建；已有副本仅引用，绝不覆盖。
           for (const copy of body.template_copies ?? []) {
-            const outcome = await applyFitnessChange(tx, auth, {
-              mutation_id: uuidV5(body.mutation_id, `template:${copy.id}`),
-              entity_type: 'fitness_template',
-              entity_id: copy.id,
-              ledger_id: null,
-              fitness_space_id: space.id,
-              sync_id: space.syncId,
-              base_revision: 0,
-              action: 'upsert',
-              updated_at: copy.payload.updated_at,
-              payload: copy.payload,
-            });
+            const outcome = await applyFitnessChange(
+              tx,
+              auth,
+              {
+                mutation_id: uuidV5(body.mutation_id, `template:${copy.id}`),
+                entity_type: 'fitness_template',
+                entity_id: copy.id,
+                ledger_id: null,
+                fitness_space_id: space.id,
+                sync_id: space.syncId,
+                base_revision: 0,
+                action: 'upsert',
+                updated_at: copy.payload.updated_at,
+                payload: copy.payload,
+              },
+              clientLevel,
+            );
             if (outcome.status === 'conflict')
               throw new ApiError(409, 'FITNESS_TEMPLATE_CHANGED', '模板副本标识已存在，请重新打开导入');
           }
@@ -170,18 +179,23 @@ export function registerFitnessPlanRoutes(app: FastifyInstance, prisma: PrismaCl
               },
             });
             for (const workout of overwritten) {
-              const outcome = await applyFitnessChange(tx, auth, {
-                mutation_id: uuidV5(body.mutation_id, `delete:${workout.id}`),
-                entity_type: 'fitness_workout',
-                entity_id: workout.id,
-                ledger_id: null,
-                fitness_space_id: space.id,
-                sync_id: space.syncId,
-                base_revision: workout.revision,
-                action: 'delete',
-                updated_at: now,
-                payload: {},
-              });
+              const outcome = await applyFitnessChange(
+                tx,
+                auth,
+                {
+                  mutation_id: uuidV5(body.mutation_id, `delete:${workout.id}`),
+                  entity_type: 'fitness_workout',
+                  entity_id: workout.id,
+                  ledger_id: null,
+                  fitness_space_id: space.id,
+                  sync_id: space.syncId,
+                  base_revision: workout.revision,
+                  action: 'delete',
+                  updated_at: now,
+                  payload: {},
+                },
+                clientLevel,
+              );
               if (outcome.status === 'conflict')
                 throw new ApiError(409, 'FITNESS_PLAN_CHANGED', '覆盖范围内的训练已变化，请重新确认');
               removedCount++;
@@ -197,23 +211,37 @@ export function registerFitnessPlanRoutes(app: FastifyInstance, prisma: PrismaCl
             throw new ApiError(409, 'ENTITY_SCOPE_CONFLICT', '训练安排标识已被其他实体占用');
           for (const workout of result.workouts) {
             if (existingIds.has(workout.id)) continue; // 含墓碑；已删除的发生身份永不复活。
-            const outcome = await applyFitnessChange(tx, auth, {
-              mutation_id: uuidV5(body.mutation_id, `create:${workout.id}`),
-              entity_type: 'fitness_workout',
-              entity_id: workout.id,
-              ledger_id: null,
-              fitness_space_id: space.id,
-              sync_id: space.syncId,
-              base_revision: 0,
-              action: 'upsert',
-              updated_at: now,
-              payload: workout.payload,
-            });
+            const outcome = await applyFitnessChange(
+              tx,
+              auth,
+              {
+                mutation_id: uuidV5(body.mutation_id, `create:${workout.id}`),
+                entity_type: 'fitness_workout',
+                entity_id: workout.id,
+                ledger_id: null,
+                fitness_space_id: space.id,
+                sync_id: space.syncId,
+                base_revision: 0,
+                action: 'upsert',
+                updated_at: now,
+                // 生成的训练可能复制云端槽位/模板内容，写入前按当前协议投影，未来字段不进入严格校验。
+                payload: projectFitnessPayload('fitness_workout', workout.payload, CURRENT_CLIENT_LEVEL) as Record<
+                  string,
+                  unknown
+                >,
+              },
+              clientLevel,
+            );
             if (outcome.status === 'conflict')
               throw new ApiError(409, 'FITNESS_PLAN_CHANGED', '计划训练已变化，请重新加载');
             generatedCount++;
           }
-          validateFitnessPayload('fitness_plan', result.plan, officialIds);
+          // 生成后的计划包含云端已生成周期：严格校验只面对当前协议字段，投影后不含未来字段。
+          validateFitnessPayload(
+            'fitness_plan',
+            projectFitnessPayload('fitness_plan', result.plan, CURRENT_CLIENT_LEVEL) as FitnessPlanPayload,
+            officialIds,
+          );
           if (previous) validateFitnessTransition('fitness_plan', previous, result.plan);
           const references = [...result.plan.days, ...(result.plan.pending_schedule?.days ?? [])].flatMap((day) =>
             day.slot?.source_template_id ? [day.slot.source_template_id] : [],
@@ -223,11 +251,18 @@ export function registerFitnessPlanRoutes(app: FastifyInstance, prisma: PrismaCl
             (await tx.fitnessEntity.findFirst({ where: { id: { in: references }, fitnessSpaceId: { not: space.id } } }))
           )
             throw new ApiError(400, 'FITNESS_CROSS_SPACE_REFERENCE', '计划模板必须属于同一空间');
+          // 计划写入与同步载荷共用同一合并语义：当前字段采用本次提交，未来字段保留云端值。
+          const payload = mergeFitnessPayload(
+            'fitness_plan',
+            previous,
+            result.plan,
+            clientLevel,
+          ) as Prisma.InputJsonObject;
           const saved = row
             ? await tx.fitnessEntity.update({
                 where: { id: row.id },
                 data: {
-                  payload: result.plan as Prisma.InputJsonObject,
+                  payload,
                   updatedAt: new Date(result.plan.updated_at),
                   revision: { increment: 1 },
                 },
@@ -237,7 +272,7 @@ export function registerFitnessPlanRoutes(app: FastifyInstance, prisma: PrismaCl
                   id: planId,
                   fitnessSpaceId: space.id,
                   entityType: 'fitness_plan',
-                  payload: result.plan as Prisma.InputJsonObject,
+                  payload,
                   createdAt: new Date(result.plan.created_at),
                   updatedAt: new Date(result.plan.updated_at),
                 },
@@ -246,7 +281,7 @@ export function registerFitnessPlanRoutes(app: FastifyInstance, prisma: PrismaCl
             where: { id: space.id },
             data: { updatedAt: new Date(Math.max(space.updatedAt.getTime(), Date.parse(result.plan.updated_at))) },
           });
-          const snapshot = fitnessSnapshot(saved, space);
+          const snapshot = fitnessSnapshot(saved, space, clientLevel);
           await createChange(
             tx,
             auth,
@@ -254,7 +289,8 @@ export function registerFitnessPlanRoutes(app: FastifyInstance, prisma: PrismaCl
             'fitness_plan',
             planId,
             'upsert',
-            snapshot,
+            // 事件保存当前协议完整快照，读取链路再按每个客户端级别投影。
+            fitnessSnapshot(saved, space, CURRENT_CLIENT_LEVEL),
             new Date(),
             null,
             body.mutation_id,

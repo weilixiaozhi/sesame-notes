@@ -9,6 +9,8 @@ import { findIdempotentReplay, storeIdempotentResult } from '../../shared/idempo
 import { ApiError } from '../../shared/errors.js';
 import { AnyUuidSchema } from '../../shared/contracts/scalars.js';
 import { TransactionSchema, formatAaMode, parseAaMode } from '../../shared/contracts/accounting.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
+import { projectTransactionPayload } from '../../shared/compat/transaction.js';
 import { decimalToCanonical } from '../../shared/decimal.js';
 import { execute } from '../../shared/execute.js';
 import { requestFingerprint } from '../../shared/request-fingerprint.js';
@@ -22,7 +24,7 @@ import {
   validateTransactionSource,
   type TransactionCreate,
 } from './domain/transactions.js';
-import { mapTransaction } from './mappers.js';
+import { mapTransaction, mapTransactionForClient } from './mappers.js';
 import { createTransactionMutation } from './transaction-creation.js';
 import { resolvePayerMember, resolveSplitMembers } from './member-refs.js';
 import {
@@ -109,8 +111,9 @@ export function registerTransactionRoutes(app: FastifyInstance, prisma: PrismaCl
         const hasMore = rows.length > limit;
         const items = hasMore ? rows.slice(0, limit) : rows;
         const last = items.at(-1);
+        const clientLevel = requestClientLevel(request);
         return {
-          items: items.map(mapTransaction),
+          items: items.map((row) => mapTransactionForClient(row, clientLevel)),
           next_cursor: hasMore && last ? encodeTransactionCursor({ happenedAt: last.happenedAt, id: last.id }) : null,
         };
       }),
@@ -134,6 +137,7 @@ export function registerTransactionRoutes(app: FastifyInstance, prisma: PrismaCl
         const { ledger_id: ledgerId } = request.params as { ledger_id: string };
         const body = request.body as TransactionCreate;
         const now = new Date();
+        const clientLevel = requestClientLevel(request);
         const idempotencyKey = request.headers['idempotency-key'] as string | undefined;
         const requestHash = hashIdempotentRequest(ledgerId, body);
         const result = await withSyncTransaction(prisma, async (tx) => {
@@ -162,12 +166,16 @@ export function registerTransactionRoutes(app: FastifyInstance, prisma: PrismaCl
             // payer 解析失败会抛业务错误，此处必然非空
             data: transactionData(ledgerId, ledger.ownerId, auth.userId, body, category, now, payerMemberId!),
             splits: splitMembers,
+            clientLevel,
           });
           const response = mapTransaction(created.transaction);
           if (idempotencyKey) await storeIdempotentResult(tx, auth.userId, idempotencyKey, requestHash, response, now);
           return { transaction: response, replayed: false };
         });
-        await reply.status(result.replayed ? 200 : 201).send(result.transaction);
+        // 幂等缓存保存完整快照；发送前按当前请求的客户端级别投影分摊标识。
+        await reply
+          .status(result.replayed ? 200 : 201)
+          .send(projectTransactionPayload(result.transaction, requestClientLevel(request)));
       }),
   );
 
@@ -188,6 +196,7 @@ export function registerTransactionRoutes(app: FastifyInstance, prisma: PrismaCl
         const { ledger_id: ledgerId, transaction_id: transactionId } = request.params as TransactionParams;
         const body = request.body as TransactionPatch;
         const now = new Date();
+        const clientLevel = requestClientLevel(request);
         const result = await withSyncTransaction(prisma, async (tx) => {
           // 写锁等待期间的会话撤销必须先于业务校验、幂等回执和任何领域写入生效。
           if (!(await currentSessionAccess(tx, auth))) throw new ApiError(401, 'UNAUTHORIZED', '登录状态已失效');
@@ -244,10 +253,11 @@ export function registerTransactionRoutes(app: FastifyInstance, prisma: PrismaCl
             splits: splitMembers,
             historyChanges: body as Prisma.InputJsonValue,
             updatedAt: now,
+            clientLevel,
           });
         });
         if (result.status !== 'applied') throwRestTransactionMutationFailure(result);
-        return mapTransaction(result.transaction);
+        return mapTransactionForClient(result.transaction, clientLevel);
       }),
   );
 
@@ -299,7 +309,11 @@ function mergeTransaction(
     aa_mode: patch.aa_mode === undefined ? formatAaMode(current.aaMode) : patch.aa_mode,
     splits:
       patch.splits === undefined
-        ? current.splits.map((split) => ({ member_id: split.memberId, amount: decimalToCanonical(split.amount) }))
+        ? current.splits.map((split) => ({
+            id: split.id,
+            member_id: split.memberId,
+            amount: decimalToCanonical(split.amount),
+          }))
         : patch.splits,
   };
 }

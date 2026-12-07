@@ -76,6 +76,64 @@ describe('客户端格式导入', () => {
     );
     expect(importedMemoPayload(parsed.books[0]!.entries[0]!).body).toEqual(body);
   });
+  it('账号字段导入兼容无 ID 的旧 v2 文件，并为字段生成新 UUID', () => {
+    const book = document.books[0]!;
+    const credentialsDocument = {
+      ...document,
+      books: [
+        {
+          ...book,
+          type: 'credentials',
+          entries: [
+            {
+              ...book.entries[0],
+              book_type: 'credentials',
+              body_format: 'fields_v1',
+              body: {
+                fields: [
+                  { label: '账号', value: 'alice' },
+                  { label: '密码', value: 'secret' },
+                ],
+              },
+              order_key: '0',
+            },
+          ],
+        },
+      ],
+    };
+    const parsed = parseMemoImport(JSON.stringify(credentialsDocument), 'credentials');
+    const payload = importedMemoPayload(parsed.books[0]!.entries[0]!);
+    const body = payload.body as { fields: Array<{ label: string; value: string; id?: string }> };
+    expect(body.fields.map((field) => field.label)).toEqual(['账号', '密码']);
+    expect(body.fields.every((field) => /^[0-9a-f-]{36}$/.test(field.id ?? ''))).toBe(true);
+  });
+
+  it('账号字段导入保留文件自带的 ID', () => {
+    const book = document.books[0]!;
+    const fieldId = '9f8e7d6c-5b4a-4392-8171-60514f3e2d1c';
+    const credentialsDocument = {
+      ...document,
+      books: [
+        {
+          ...book,
+          type: 'credentials',
+          entries: [
+            {
+              ...book.entries[0],
+              book_type: 'credentials',
+              body_format: 'fields_v1',
+              body: { fields: [{ label: '账号', value: 'alice', id: fieldId }] },
+              order_key: '0',
+            },
+          ],
+        },
+      ],
+    };
+    const parsed = parseMemoImport(JSON.stringify(credentialsDocument), 'credentials');
+    const payload = importedMemoPayload(parsed.books[0]!.entries[0]!);
+    expect((payload.body as { fields: Array<{ id?: string }> }).fields[0]!.id).toBe(fieldId);
+  });
+
   it('同来源同目标有稳定且兼容移动端v4校验的身份，目标间隔离', async () => {
     const first = await createImportId(bookId, exportId, entryId);
     expect(first).toBe(await createImportId(bookId, exportId, entryId));

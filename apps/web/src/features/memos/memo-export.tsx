@@ -5,7 +5,14 @@ import { Download } from 'lucide-react';
 import { unwrap } from '@sesame-notes/api-client';
 import { api, useSession } from '../../lib/session';
 import { Button, Dialog, ErrorState, LoadingState } from '../../components/ui';
-import { deltaSchema, fieldsSchema, logMemoError, type MemoBook, type MemoEntry } from './memo-content';
+import {
+  deltaSchema,
+  fieldsSchema,
+  logMemoError,
+  memoFieldsForExport,
+  type MemoBook,
+  type MemoEntry,
+} from './memo-content';
 
 /** 生成移动端已有交换格式，不包含账号、同步水位、修订号或会话信息。 */
 export function memoExportJson(book: MemoBook, entries: MemoEntry[], exportId: string, exportedAt: string): string {
@@ -27,8 +34,11 @@ export function memoExportJson(book: MemoBook, entries: MemoEntry[], exportId: s
             .map((entry) => {
               if (entry.memo_book_id !== book.id || entry.book_type !== book.type)
                 throw new Error('导出内容与当前本子不一致，请重新加载');
+              // 字段 ID 只在本机与服务端之间使用，交换文件保持旧客户端的 label/value 形状。
               const body =
-                entry.book_type === 'normal' ? deltaSchema.parse(entry.body) : fieldsSchema.parse(entry.body);
+                entry.book_type === 'normal'
+                  ? deltaSchema.parse(entry.body)
+                  : { fields: memoFieldsForExport(fieldsSchema.parse(entry.body).fields) };
               return {
                 source_entry_id: entry.id,
                 source_book_id: book.id,

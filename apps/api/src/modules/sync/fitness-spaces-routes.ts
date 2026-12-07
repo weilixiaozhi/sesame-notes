@@ -4,8 +4,8 @@ import { Type } from '@sinclair/typebox';
 import type { ApiConfig } from '../../shared/api-config.js';
 import { authenticate, requireAuth, requireScopes } from '../auth/index.js';
 import { CursorSchema } from '../../shared/contracts/scalars.js';
-import { privateBookSnapshot } from '../private-books/index.js';
-import { FitnessSpaceSchema } from '../fitness/index.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
+import { FitnessSpaceSchema, fitnessSpaceSnapshot } from '../fitness/index.js';
 import { executeSync, fullSnapshotCursor } from './snapshot-support.js';
 /** 注册 /api/v1/sync/fitness-spaces 的权限、协议与业务编排。 */
 export function registerFitnessSpacesRoutes(app: FastifyInstance, prisma: PrismaClient, config: ApiConfig): void {
@@ -31,6 +31,7 @@ export function registerFitnessSpacesRoutes(app: FastifyInstance, prisma: Prisma
     async (request) =>
       executeSync(request, '读取健身空间目录', async () => {
         const auth = requireAuth(request);
+        const clientLevel = requestClientLevel(request);
         return prisma.$transaction(
           async (tx) => {
             const spaces = await tx.fitnessSpace.findMany({
@@ -40,7 +41,7 @@ export function registerFitnessSpacesRoutes(app: FastifyInstance, prisma: Prisma
             });
             return {
               fitness_spaces: spaces.map((space) => ({
-                ...privateBookSnapshot(space),
+                ...fitnessSpaceSnapshot(space, clientLevel),
                 entity_count: space._count.entities,
               })),
               server_cursor: (await fullSnapshotCursor(tx, config)).toString(),

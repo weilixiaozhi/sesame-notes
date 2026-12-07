@@ -3,6 +3,7 @@ export { createFitnessMediaMaintenance } from './fitness-media-storage.js';
 export { registerFitnessPlanRoutes } from './fitness-plan-routes.js';
 export { fitnessPayloadSchemas } from './fitness-schemas.js';
 export { FitnessSpaceSchema, FitnessSpacePayloadSchema } from './fitness-space-schemas.js';
+export { fitnessSpaceSnapshot } from './fitness-space-snapshots.js';
 
 export { applyFitnessSpaceChange } from './fitness-space-sync.js';
 export { registerFitnessStatisticsRoutes } from './fitness-statistics-routes.js';

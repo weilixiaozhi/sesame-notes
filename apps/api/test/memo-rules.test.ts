@@ -95,6 +95,8 @@ describe('备忘录正文图片引用', () => {
 
 describe('账号密码 fields_v1 字段规则', () => {
   const body = (fields: unknown) => ({ fields });
+  const fieldId = '9f8e7d6c-5b4a-4392-8171-60514f3e2d1c';
+  const derivedId = '1a2b3c4d-5e6f-5a70-8b91-c2d3e4f5a6b7';
 
   it('接受自定义字段名、重复字段名、空值与空列表', () => {
     expect(() => validateMemoFields(body([]))).not.toThrow();
@@ -109,10 +111,27 @@ describe('账号密码 fields_v1 字段规则', () => {
     ).not.toThrow();
   });
 
+  it('接受客户端随机 ID 与服务端派生的稳定 ID，旧数据没有 ID 仍合法', () => {
+    expect(() =>
+      validateMemoFields(
+        body([
+          { label: '账号', value: 'alice', id: fieldId },
+          { label: '密码', value: 'secret', id: derivedId },
+          { label: '备注', value: '' },
+        ]),
+      ),
+    ).not.toThrow();
+  });
+
   it.each([
     ['字段名为空白', body([{ label: '  ', value: 'v' }])],
     ['字段数量超限', body(Array.from({ length: 21 }, (_, index) => ({ label: `f${index}`, value: '' })))],
     ['字段值非字符串', body([{ label: 'x', value: 1 }])],
+    ['字段 ID 不是 UUID', body([{ label: 'x', value: 'v', id: 'not-a-uuid' }])],
+    ['字段 ID 为空串', body([{ label: 'x', value: 'v', id: '' }])],
+    ['字段 ID 非字符串', body([{ label: 'x', value: 'v', id: 1 }])],
+    ['字段 ID 非小写', body([{ label: 'x', value: 'v', id: fieldId.toUpperCase() }])],
+    ['未知字段键', body([{ label: 'x', value: 'v', future: true }])],
   ])('拒绝 %s', (_name, value) => {
     expect(() => validateMemoFields(value)).toThrow('账号密码字段无效');
   });

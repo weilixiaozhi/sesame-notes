@@ -32,21 +32,36 @@ export async function resolveMemberReference(
   return member.id;
 }
 
-/** 批量解析分摊参与人（member_id → memberId），顺序与输入一致。 空/无分摊返回 null（非指定分摊）。 */
+/** 解析后的分摊行：member_id 已替换为账本级成员引用，id 保留客户端提交的稳定标识。 */
+export type ResolvedSplit = {
+  id?: string | null;
+  member_id: string;
+  amount: string;
+};
+
+/** 批量解析分摊参与人（member_id → 账本级成员引用），顺序与输入一致。 空/无分摊返回 null（非指定分摊）。 */
 export async function resolveSplitMembers(
   db: Prisma.TransactionClient,
   ledgerId: string,
-  splits: Array<{ member_id?: string | null; amount: string }> | null | undefined,
+  splits: Array<{ id?: string | null; member_id?: string | null; amount: string }> | null | undefined,
   historicalMemberIds?: ReadonlySet<string>,
-): Promise<Array<{ memberId: string; amount: string }> | null> {
+): Promise<ResolvedSplit[] | null> {
   if (!splits || splits.length === 0) return null;
-  const resolved: Array<{ memberId: string; amount: string }> = [];
+  const resolved: ResolvedSplit[] = [];
+  // 一个稳定标识只能指向一行分摊，重复标识属于客户端载荷错误而非主键冲突。
+  const splitIds = new Set<string>();
   for (const split of splits) {
     const memberId = await resolveMemberReference(db, ledgerId, split, historicalMemberIds);
     if (!memberId) {
       throw new ApiError(400, 'INVALID_AA_PARTICIPANT', 'AA 参与人必须是本账本成员或占位成员');
     }
-    resolved.push({ memberId, amount: split.amount });
+    // 稳定标识统一小写，与服务端生成值和数据库 uuid 文本保持同一匹配口径。
+    const id = split.id?.toLowerCase() ?? null;
+    if (id !== null) {
+      if (splitIds.has(id)) throw new ApiError(400, 'DUPLICATE_SPLIT_ID', '分摊稳定标识重复');
+      splitIds.add(id);
+    }
+    resolved.push({ id, member_id: memberId, amount: split.amount });
   }
   return resolved;
 }

@@ -2,18 +2,20 @@ import type { Prisma, RecurringTransaction } from '@prisma/client';
 
 import { ApiError } from '../../shared/errors.js';
 import type { SyncTransaction } from '../../shared/sync-transaction.js';
+import type { IncomingTransactionSplit } from '../../shared/compat/transaction.js';
 import { createChange, createChanges } from '../sync-events/index.js';
 import { mapTransaction, transactionPayload } from './mappers.js';
 import { advanceRecurringCursor } from './recurring-progress.js';
-import { writeTransactionSplits } from './transaction-mutations.js';
+import { writeMergedTransactionSplits } from './transaction-mutations.js';
 
 type TransactionWithSplits = Prisma.TransactionGetPayload<{ include: { splits: true } }>;
 type TransactionCreation = {
   data: Prisma.TransactionUncheckedCreateInput;
-  splits: Array<{ memberId: string; amount: string }> | null;
+  splits: readonly IncomingTransactionSplit[] | null;
   mutationId?: string;
   requestHash?: string;
   recurringCursor?: RecurringTransaction;
+  clientLevel: number;
 };
 type HistoricalTransactionCreation = {
   data: Prisma.TransactionCreateManyInput & { id: string };
@@ -28,7 +30,14 @@ export async function createTransactionMutation(
 ): Promise<{ transaction: TransactionWithSplits; revision: number; changeId: bigint }> {
   try {
     const created = await tx.transaction.create({ data: mutation.data });
-    await writeTransactionSplits(tx, created.ledgerId, created.id, mutation.splits);
+    // 新建交易没有已保存分摊；同一合并入口接受当前级别客户端的稳定 id，旧客户端由服务端生成。
+    await writeMergedTransactionSplits(
+      tx,
+      { ledgerId: created.ledgerId, transactionId: created.id },
+      [],
+      mutation.splits ?? [],
+      mutation.clientLevel,
+    );
     const transaction = await tx.transaction.findUniqueOrThrow({
       where: { id: created.id },
       include: { splits: true },

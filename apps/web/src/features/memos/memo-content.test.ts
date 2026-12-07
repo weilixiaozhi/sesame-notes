@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { deltaSchema, memoImageIds, memoPreview } from './memo-content';
+import {
+  deltaSchema,
+  fieldsSchema,
+  memoFieldsForExport,
+  memoFieldsWithIds,
+  memoImageIds,
+  memoPreview,
+} from './memo-content';
 
 const imageId = '9f8e7d6c-5b4a-4392-8171-60514f3e2d1c';
 const secondImageId = '1a2b3c4d-5e6f-4a70-8b91-c2d3e4f5a6b7';
@@ -195,5 +202,58 @@ describe('备忘录富文本属性校验', () => {
     for (const attributes of [{ align: 'center' }, { blockquote: true }, { 'code-block': true }]) {
       expect(deltaSchema.safeParse(body(attributes)).success).toBe(false);
     }
+  });
+});
+
+describe('账号字段 ID', () => {
+  const fieldId = '9f8e7d6c-5b4a-4392-8171-60514f3e2d1c';
+  const derivedId = '1a2b3c4d-5e6f-5a70-8b91-c2d3e4f5a6b7';
+
+  it('旧字段没有 ID 仍合法，服务端派生 ID 也被接受', () => {
+    expect(fieldsSchema.safeParse({ fields: [{ label: '账号', value: 'alice' }] }).success).toBe(true);
+    expect(
+      fieldsSchema.safeParse({
+        fields: [
+          { label: '账号', value: 'alice', id: fieldId },
+          { label: '密码', value: 'secret', id: derivedId },
+        ],
+      }).success,
+    ).toBe(true);
+  });
+
+  it('拒绝非法字段 ID 与未知字段键', () => {
+    for (const id of ['', 'not-a-uuid', fieldId.toUpperCase(), 7]) {
+      expect(fieldsSchema.safeParse({ fields: [{ label: '账号', value: 'alice', id }] }).success).toBe(false);
+    }
+    expect(fieldsSchema.safeParse({ fields: [{ label: '账号', value: 'alice', future: true }] }).success).toBe(false);
+  });
+
+  it('加载与新增字段补齐 UUID，已有服务端 ID 原样保留', () => {
+    const [legacy] = memoFieldsWithIds([{ label: '账号', value: 'alice' }]);
+    expect(legacy!.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    const [saved] = memoFieldsWithIds([{ label: '账号', value: 'alice', id: fieldId }]);
+    expect(saved!.id).toBe(fieldId);
+  });
+
+  it('表单保存的字段 payload 携带 ID 并通过字段校验', () => {
+    const fields = memoFieldsWithIds([
+      { label: '账号', value: 'alice', id: fieldId },
+      { label: '密码', value: 'secret' },
+    ]);
+    const payload = fieldsSchema.parse({ fields });
+    expect(payload.fields.map((field) => field.id)).toEqual([fieldId, fields[1]!.id]);
+    expect(payload.fields[1]!.id).toBeDefined();
+  });
+
+  it('交换格式导出只写 label 与 value，旧客户端可以直接导入', () => {
+    expect(
+      memoFieldsForExport([
+        { label: '账号', value: 'alice', id: fieldId },
+        { label: '密码', value: 'secret' },
+      ]),
+    ).toEqual([
+      { label: '账号', value: 'alice' },
+      { label: '密码', value: 'secret' },
+    ]);
   });
 });

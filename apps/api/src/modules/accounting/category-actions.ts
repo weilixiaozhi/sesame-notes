@@ -11,6 +11,7 @@ import { Type, type Static } from '@sinclair/typebox';
 import type { ApiConfig } from '../../shared/api-config.js';
 import { AnyUuidSchema, TimestampSchema } from '../../shared/contracts/scalars.js';
 import { CategorySchema } from '../../shared/contracts/accounting.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
 import { ApiError } from '../../shared/errors.js';
 import { execute } from '../../shared/execute.js';
 import { findIdempotentReplay, storeIdempotentResult } from '../../shared/idempotency.js';
@@ -413,6 +414,7 @@ export function registerCategoryActionRoutes(app: FastifyInstance, prisma: Prism
                     },
                     historyChanges: { action: 'category-migration', category_id: target!.id },
                     updatedAt,
+                    clientLevel: requestClientLevel(request),
                   });
             if (result.status !== 'applied')
               throw new ApiError(409, 'CATEGORY_TRANSACTION_CONFLICT', '关联交易发生变化，整批未执行');

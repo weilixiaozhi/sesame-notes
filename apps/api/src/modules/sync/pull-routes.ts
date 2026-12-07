@@ -10,6 +10,7 @@ import { visibleSyncChangeWhere } from './sync-version.js';
 import { SyncChangeEnvelopeSchema } from './sync-schemas.js';
 import { executeSync } from './snapshot-support.js';
 import { requireSyncCutover } from '../../shared/sync-cutover.js';
+import { projectSyncPayload } from '../../shared/compat/project.js';
 /** 注册 /api/v1/sync/pull 的权限、协议与业务编排。 */
 export function registerPullRoutes(app: FastifyInstance, prisma: PrismaClient, config: ApiConfig): void {
   const secured = { preHandler: [authenticate(config, prisma), requireScopes('sync:read', 'sync:write')] };
@@ -67,8 +68,8 @@ export function registerPullRoutes(app: FastifyInstance, prisma: PrismaClient, c
             entity_id: row.entityId,
             action: row.action,
             mutation_id: row.mutationId,
-            // 当前事件已由领域写入产生权威载荷，不用当前实体状态改写历史事实。
-            payload: row.payload,
+            // 每条事件（包含历史事件）按客户端级别投影，当前实体状态不改写历史事实。
+            payload: projectSyncPayload(row.entityType, row.payload, request.clientLevel),
             updated_at: row.updatedAt.toISOString(),
             device_id: row.deviceId,
           })),

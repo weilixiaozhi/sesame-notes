@@ -12,6 +12,7 @@ import {
   UuidSchema,
 } from '../../shared/contracts/scalars.js';
 import { ErrorSchema } from '../../shared/contracts/errors.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
 import { decimalToCanonical } from '../../shared/decimal.js';
 import { ApiError } from '../../shared/errors.js';
 import { execute } from '../../shared/execute.js';
@@ -222,6 +223,7 @@ export function registerRecurringRoutes(app: FastifyInstance, prisma: PrismaClie
                     updatedAt: now,
                   },
                   splits: null,
+                  clientLevel: requestClientLevel(request),
                 });
                 result.generated_count += 1;
               }

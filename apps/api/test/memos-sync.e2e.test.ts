@@ -5,6 +5,7 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import type { ApiConfig } from '../src/config.js';
+import { uuidV5 } from '../src/shared/uuid.js';
 
 const databaseUrl = testFixtureDatabaseUrl();
 const config: ApiConfig = {
@@ -77,20 +78,26 @@ function change(bookId: string, options: Record<string, unknown> = {}) {
     ...options,
   };
 }
-async function push(session: Session, mutation: Record<string, unknown>) {
+async function push(session: Session, mutation: Record<string, unknown>, level?: number) {
   const response = await app.inject({
     method: 'POST',
     url: '/api/v1/sync/push',
-    headers: { authorization: `Bearer ${session.access_token}` },
+    headers: {
+      authorization: `Bearer ${session.access_token}`,
+      ...(level === undefined ? {} : { 'x-sesame-client-level': String(level) }),
+    },
     payload: { device_id: session.device_id, changes: [mutation] },
   });
   return { status: response.statusCode, body: response.json() };
 }
-async function get(session: Session, path: string) {
+async function get(session: Session, path: string, level?: number) {
   return app.inject({
     method: 'GET',
     url: `/api/v1/sync/${path}`,
-    headers: { authorization: `Bearer ${session.access_token}` },
+    headers: {
+      authorization: `Bearer ${session.access_token}`,
+      ...(level === undefined ? {} : { 'x-sesame-client-level': String(level) }),
+    },
   });
 }
 it('两类型、原始字符、毫秒时间、CAS、重放、私有 full 与删除水位', async () => {
@@ -216,7 +223,10 @@ it.each(['credentials'])('%s 标题和正文中的真实 NUL 与字面转义在�
       expect(saved.body.outcomes[0]).toMatchObject({ status: 'accepted', revision: index + 1 });
       const row = await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } });
       expect(row.title).toBe(title);
-      expect(row.body).toEqual(body);
+      // 旧客户端不发送字段 ID，服务端按位置补稳定 ID 后持久化。
+      expect(row.body).toEqual({
+        fields: [{ label: '密码', value: '真实\u0000与字面\\u0000', id: uuidV5(entryId, 'memo-field:0') }],
+      });
       expect(row.createdAt.toISOString()).toBe(time);
       expect(row.updatedAt.toISOString()).toBe(updatedAt);
       const snapshot = await get(owner, `memo-books/full?memo_book_id=${bookId}`);
@@ -477,5 +487,184 @@ it('卡片排序遵守版本校验，保留正文和创建时间并同步第二�
     ).toEqual([entryId, otherId]);
   } catch (cause) {
     throw new Error('卡片排序跨设备同步验证失败', { cause });
+  }
+});
+
+it('旧客户端整篇覆盖同一笔记时按字符差异保留新属性，不产生副本', async () => {
+  try {
+    const owner = await register();
+    const bookId = randomUUID();
+    const created = await push(
+      owner,
+      change(bookId, { payload: { name: '兼容笔记', type: 'normal', created_at: time, updated_at: time } }),
+    );
+    const syncId = created.body.outcomes[0].sync_id;
+    const entryId = randomUUID();
+    const newAttributes = { italic: true, link: 'https://example.com/a', color: '#d93025' };
+    const initial = change(bookId, {
+      entity_type: 'memo_entry',
+      entity_id: entryId,
+      sync_id: syncId,
+      payload: {
+        book_type: 'normal',
+        title: '兼容笔记',
+        body_format: 'delta_v1',
+        body: { ops: [{ insert: '原始文字', attributes: newAttributes }, { insert: '\n' }] },
+        order_key: null,
+        created_at: time,
+        updated_at: time,
+      },
+    });
+    // 新客户端写入包含本次发布属性的正文。
+    expect((await push(owner, initial, 1)).body.outcomes[0].status).toBe('accepted');
+    const updatedAt = '2026-09-08T01:03:04.567Z';
+    const legacy = change(bookId, {
+      ...initial,
+      mutation_id: randomUUID(),
+      base_revision: 1,
+      updated_at: updatedAt,
+      payload: {
+        ...initial.payload,
+        title: '旧端改名',
+        body: { ops: [{ insert: '原始文字新增', attributes: { bold: true } }, { insert: '\n' }] },
+        updated_at: updatedAt,
+      },
+    });
+    // 旧客户端不发送能力头，正文只有它认识的当前属性。
+    const saved = await push(owner, legacy, 0);
+    expect(saved.body.outcomes[0], saved.body.outcomes[0].message).toMatchObject({ status: 'accepted', revision: 2 });
+    // 合并写回原记录，条目与本子数量都不因兼容写入增加。
+    expect(await prisma.memoEntry.count({ where: { memoBookId: bookId } })).toBe(1);
+    expect(await prisma.memoBook.count({ where: { id: bookId } })).toBe(1);
+    const row = await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } });
+    expect(row.title).toBe('旧端改名');
+    expect(row.body).toEqual({
+      ops: [
+        {
+          insert: '原始文字',
+          attributes: { bold: true, color: '#d93025', italic: true, link: 'https://example.com/a' },
+        },
+        { insert: '新增', attributes: { bold: true } },
+        { insert: '\n' },
+      ],
+    });
+    const levelOne = await get(owner, `memo-books/full?memo_book_id=${bookId}&sync_id=${syncId}`, 1);
+    expect(levelOne.json().memo_entries[0].body).toEqual(row.body);
+    const levelZero = await get(owner, `memo-books/full?memo_book_id=${bookId}&sync_id=${syncId}`, 0);
+    expect(levelZero.json().memo_entries[0].body).toEqual({
+      ops: [
+        { insert: '原始文字', attributes: { bold: true } },
+        { insert: '新增', attributes: { bold: true } },
+        { insert: '\n' },
+      ],
+    });
+    // 列表读取同样按级别投影，旧客户端不会收到新属性。
+    const listed = await app.inject({
+      method: 'GET',
+      url: `/api/v1/memo-books/${bookId}/entries`,
+      headers: { authorization: `Bearer ${owner.access_token}`, 'x-sesame-client-level': '0' },
+    });
+    expect(listed.statusCode, listed.body).toBe(200);
+    expect(listed.json().items[0].body).toEqual({
+      ops: [
+        { insert: '原始文字', attributes: { bold: true } },
+        { insert: '新增', attributes: { bold: true } },
+        { insert: '\n' },
+      ],
+    });
+    // 拉取历史事件沿用同一投影，旧客户端不会收到发布后新增的属性。
+    const pulled = await get(owner, 'pull?since=0&limit=1000', 0);
+    const memoEvents = pulled
+      .json<{ changes: Array<{ entity_id: string; payload: { body: unknown } }> }>()
+      .changes.filter((event) => event.entity_id === entryId);
+    expect(memoEvents.at(-1)!.payload.body).toEqual({
+      ops: [
+        { insert: '原始文字', attributes: { bold: true } },
+        { insert: '新增', attributes: { bold: true } },
+        { insert: '\n' },
+      ],
+    });
+  } catch (cause) {
+    throw new Error('旧客户端正文兼容合并验证失败', { cause });
+  }
+});
+
+it('账号字段 ID 在旧客户端写入后保持稳定，读取按级别投影', async () => {
+  try {
+    const owner = await register();
+    const bookId = randomUUID();
+    const created = await push(
+      owner,
+      change(bookId, { payload: { name: '兼容账号', type: 'credentials', created_at: time, updated_at: time } }),
+    );
+    const syncId = created.body.outcomes[0].sync_id;
+    const entryId = randomUUID();
+    const accountId = '9f8e7d6c-5b4a-4392-8171-60514f3e2d1c';
+    const passwordId = '1a2b3c4d-5e6f-4a70-8b91-c2d3e4f5a6b7';
+    const initial = change(bookId, {
+      entity_type: 'memo_entry',
+      entity_id: entryId,
+      sync_id: syncId,
+      payload: {
+        book_type: 'credentials',
+        title: '兼容账号',
+        body_format: 'fields_v1',
+        body: {
+          fields: [
+            { id: accountId, label: '账号', value: 'alice' },
+            { id: passwordId, label: '密码', value: 'secret' },
+          ],
+        },
+        order_key: '0',
+        created_at: time,
+        updated_at: time,
+      },
+    });
+    expect((await push(owner, initial, 1)).body.outcomes[0].status).toBe('accepted');
+    const legacy = change(bookId, {
+      ...initial,
+      mutation_id: randomUUID(),
+      base_revision: 1,
+      payload: {
+        ...initial.payload,
+        body: {
+          fields: [
+            { label: '账号', value: 'bob' },
+            { label: '密码', value: 'secret' },
+          ],
+        },
+      },
+    });
+    // 旧客户端按名称与顺序匹配，字段 ID 沿用云端稳定值。
+    expect((await push(owner, legacy, 0)).body.outcomes[0].status).toBe('accepted');
+    expect(await prisma.memoEntry.count({ where: { memoBookId: bookId } })).toBe(1);
+    const row = await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } });
+    expect(row.body).toEqual({
+      fields: [
+        { id: accountId, label: '账号', value: 'bob' },
+        { id: passwordId, label: '密码', value: 'secret' },
+      ],
+    });
+    const levelOne = await get(owner, `memo-books/full?memo_book_id=${bookId}&sync_id=${syncId}`, 1);
+    expect(levelOne.json().memo_entries[0].body).toEqual(row.body);
+    const levelZero = await get(owner, `memo-books/full?memo_book_id=${bookId}&sync_id=${syncId}`, 0);
+    expect(levelZero.json().memo_entries[0].body).toEqual({
+      fields: [
+        { label: '账号', value: 'bob' },
+        { label: '密码', value: 'secret' },
+      ],
+    });
+    // 历史事件也按读取级别投影：新客户端拿到 ID，旧客户端拿不到。
+    const pulledEntries = async (level: number) => {
+      const pulled = await get(owner, 'pull?since=0&limit=1000', level);
+      expect(pulled.statusCode, pulled.body).toBe(200);
+      return pulled
+        .json<{ changes: Array<{ entity_id: string; payload: { body: unknown } }> }>()
+        .changes.filter((event) => event.entity_id === entryId);
+    };
+    expect((await pulledEntries(1)).at(-1)!.payload.body).toEqual(row.body);
+    expect((await pulledEntries(0)).at(-1)!.payload.body).toEqual(levelZero.json().memo_entries[0].body);
+  } catch (cause) {
+    throw new Error('账号字段 ID 兼容验证失败', { cause });
   }
 });

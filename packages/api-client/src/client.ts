@@ -17,6 +17,9 @@ type ReplayableRequest = { request: Request; transport: RequestTransport; init?:
 // HEAD 的无正文语义属于本次调用结果，不能由远端零长度头或跨请求复用的响应冒充。
 const headResults = new WeakSet<object>();
 
+/** 客户端能力级别请求头；服务端据此投影当前客户端无法识别的未来字段。 */
+const CLIENT_LEVEL_HEADER = 'X-Sesame-Client-Level';
+
 type ResponseValidationContext = {
   method: string;
   path: string;
@@ -41,6 +44,8 @@ export interface ApiClientOptions {
   credentials?: RequestCredentials;
   /** 可选的运行时响应校验器；调用方可按 path 校验关键响应，失败时抛出错误。 */
   validateResponse?: ResponseValidator;
+  /** 客户端能力级别；提供后每个请求携带能力级别头，缺省不发送。 */
+  clientLevel?: number;
 }
 
 /** 携带超时与外部取消信号的 fetch 封装：内部信号与调用方信号取并集， 任一触发都会中止请求，符合规范对 AbortController 取消的要求。 */
@@ -265,6 +270,8 @@ export class ApiClient {
       baseUrl: options.baseUrl,
       fetch: captureTransport(timeoutFetch),
       credentials: options.credentials ?? 'include',
+      // 能力级别作为全局请求头下发，认证、同步与业务请求共用同一注入点。
+      headers: options.clientLevel === undefined ? undefined : { [CLIENT_LEVEL_HEADER]: String(options.clientLevel) },
     });
     const requestMethods = new Set(['GET', 'PUT', 'POST', 'DELETE', 'OPTIONS', 'HEAD', 'PATCH', 'TRACE', 'request']);
     // openapi-fetch 允许单次调用覆盖 fetch，入口包装确保该传输同样能保存最终中间件请求。

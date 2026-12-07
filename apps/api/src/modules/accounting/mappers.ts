@@ -3,6 +3,7 @@ import type { Category, Ledger, LedgerMember, Prisma } from '@prisma/client';
 
 import { decimalToCanonical } from '../../shared/decimal.js';
 import { formatAaMode } from '../../shared/contracts/accounting.js';
+import { projectTransactionPayload } from '../../shared/compat/transaction.js';
 
 export type LedgerRole = 'owner' | 'editor';
 
@@ -61,7 +62,8 @@ export function categoryPayload(category: Category): Prisma.InputJsonValue {
 /**
  * 映射交易响应，所有 Decimal 始终序列化为规范字符串。
  *
- * 成员引用单轨输出（created_by_member_id / last_edited_by_member_id / payer_member_id / splits[].member_id）。
+ * 成员引用单轨输出（created_by_member_id / last_edited_by_member_id / payer_member_id / splits[].member_id）；
+ * splits[].id 是分摊稳定标识，面向旧客户端由 {@link mapTransactionForClient} 投影掉。
  */
 export function mapTransaction(transaction: TransactionWithSplits) {
   return {
@@ -86,6 +88,7 @@ export function mapTransaction(transaction: TransactionWithSplits) {
     splits: [...transaction.splits]
       .sort((left, right) => left.memberId.localeCompare(right.memberId))
       .map((split) => ({
+        id: split.id,
         member_id: split.memberId,
         amount: decimalToCanonical(split.amount),
       })),
@@ -94,6 +97,15 @@ export function mapTransaction(transaction: TransactionWithSplits) {
     updated_at: transaction.updatedAt.toISOString(),
     created_at: transaction.createdAt.toISOString(),
   };
+}
+
+/** 映射并投影交易响应：旧客户端不接收当前级别才引入的分摊标识与未来字段。 */
+export function mapTransactionForClient(
+  transaction: TransactionWithSplits,
+  clientLevel: number,
+): ReturnType<typeof mapTransaction> {
+  // 投影只按能力级别删除字段，保留的字段结构与完整映射一致。
+  return projectTransactionPayload(mapTransaction(transaction), clientLevel) as ReturnType<typeof mapTransaction>;
 }
 
 export function transactionPayload(transaction: TransactionWithSplits): Prisma.InputJsonValue {

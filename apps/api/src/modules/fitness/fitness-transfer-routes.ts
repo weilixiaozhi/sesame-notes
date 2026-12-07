@@ -11,6 +11,8 @@ import { findIdempotentReplay, storeIdempotentResult } from '../../shared/idempo
 import { withSyncTransaction } from '../../shared/sync-transaction.js';
 import { uuidV5 } from '../../shared/uuid.js';
 import { authenticate, requireAuth, requireScopes, currentSessionAccess } from '../auth/index.js';
+import { requestClientLevel, CURRENT_CLIENT_LEVEL } from '../../shared/compat/client-level.js';
+import { projectFitnessPayload, type FitnessEntityType } from '../../shared/compat/fitness.js';
 import { fitnessPayloadSchemas, type FitnessPreferencesPayload } from './fitness-schemas.js';
 import { structuralSchema } from '../../shared/contracts/structural-schema.js';
 import { applyFitnessChange } from './fitness-sync.js';
@@ -52,6 +54,7 @@ export function registerFitnessTransferRoutes(app: FastifyInstance, prisma: Pris
     async (request) =>
       execute(request, '导出完整健身数据', async () => {
         const auth = requireAuth(request);
+        const clientLevel = requestClientLevel(request);
         const { fitness_space_id: id } = request.params as { fitness_space_id: string };
         const query = request.query as { sync_id?: string };
         return prisma.$transaction(
@@ -64,7 +67,14 @@ export function registerFitnessTransferRoutes(app: FastifyInstance, prisma: Pris
               where: { fitnessSpaceId: id, deletedAt: null },
               orderBy: { id: 'asc' },
             });
-            return { records: rows.map((row) => ({ id: row.id, entity_type: row.entityType, payload: row.payload })) };
+            // 导出按客户端能力级别投影：旧客户端只拿到自己能理解的字段，未来字段不随文件外泄。
+            return {
+              records: rows.map((row) => ({
+                id: row.id,
+                entity_type: row.entityType,
+                payload: projectFitnessPayload(row.entityType as FitnessEntityType, row.payload, clientLevel),
+              })),
+            };
           },
           { isolationLevel: 'RepeatableRead' },
         );
@@ -106,6 +116,7 @@ export function registerFitnessTransferRoutes(app: FastifyInstance, prisma: Pris
     async (request) =>
       execute(request, '原子导入健身数据', async () => {
         const auth = requireAuth(request);
+        const clientLevel = requestClientLevel(request);
         const { fitness_space_id: id } = request.params as { fitness_space_id: string };
         const body = request.body as Input;
         const records = body.records as TransferRecord[];
@@ -145,23 +156,33 @@ export function registerFitnessTransferRoutes(app: FastifyInstance, prisma: Pris
                 'FITNESS_IMPORT_ID_COLLISION',
                 '导入目标记录已存在但没有匹配回执，未覆盖现有数据',
               );
-            const payload = { ...record.payload };
+            // 偏好导入会并入目标空间已有的自定义动作，这些云端内容可能带未来字段：
+            // 写入前按当前协议投影，严格输入校验只面对已知字段，合并时再从云端恢复未来字段。
+            const payload = projectFitnessPayload(record.entity_type, record.payload, CURRENT_CLIENT_LEVEL) as Record<
+              string,
+              unknown
+            >;
             if (existing) {
               payload.created_at = existing.createdAt.toISOString();
               payload.updated_at = new Date(Math.max(now.getTime(), existing.updatedAt.getTime() + 1)).toISOString();
             }
-            const result = await applyFitnessChange(tx, auth, {
-              mutation_id: uuidV5(prepared.namespace, `${record.entity_type}:${receipt.source.id}:import`),
-              entity_type: record.entity_type,
-              entity_id: record.id,
-              ledger_id: null,
-              fitness_space_id: id,
-              sync_id: space.syncId,
-              base_revision: existing?.revision ?? 0,
-              action: 'upsert',
-              updated_at: now.toISOString(),
-              payload,
-            });
+            const result = await applyFitnessChange(
+              tx,
+              auth,
+              {
+                mutation_id: uuidV5(prepared.namespace, `${record.entity_type}:${receipt.source.id}:import`),
+                entity_type: record.entity_type,
+                entity_id: record.id,
+                ledger_id: null,
+                fitness_space_id: id,
+                sync_id: space.syncId,
+                base_revision: existing?.revision ?? 0,
+                action: 'upsert',
+                updated_at: now.toISOString(),
+                payload,
+              },
+              clientLevel,
+            );
             if (result.status === 'conflict')
               throw new ApiError(409, 'FITNESS_IMPORT_CONFLICT', '导入与现有训练冲突，整份选择均未写入');
             await storeIdempotentResult(

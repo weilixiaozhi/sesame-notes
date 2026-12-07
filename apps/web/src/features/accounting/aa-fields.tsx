@@ -8,6 +8,7 @@ import { Button, ErrorState, Field, LoadingState } from '../../components/ui';
 import { canonicalEntryAmount, displayAmount } from './money';
 import type { TransactionFormValues } from './transaction-form-schema';
 import { equalAmounts } from './aa-money';
+import { createTransactionSplitDraft } from './transaction-splits';
 
 /** AA 输入使用交易原币，所有参与者使用服务端成员 ID；历史注册成员仍可保留引用。 */
 export function AaFields({
@@ -118,7 +119,7 @@ export function AaFields({
                 <Button
                   variant="secondary"
                   disabled={pending || remaining.length === 0 || fields.length >= 100}
-                  onClick={() => append({ memberId: remaining[0]?.id ?? '', amount: '' })}
+                  onClick={() => append(createTransactionSplitDraft(remaining[0]?.id ?? ''))}
                 >
                   <Plus size={16} />
                   添加参与人

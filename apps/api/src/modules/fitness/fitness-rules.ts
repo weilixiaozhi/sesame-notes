@@ -4,6 +4,8 @@ import { ApiError } from '../../shared/errors.js';
 import { isStrictTimestamp } from '../../shared/contracts/scalars.js';
 import { structuralSchema } from '../../shared/contracts/structural-schema.js';
 import { normalizeName } from '../../shared/text-validation.js';
+import { CURRENT_CLIENT_LEVEL } from '../../shared/compat/client-level.js';
+import { projectFitnessPayload } from '../../shared/compat/fitness.js';
 import catalog from './fitness-catalog.json' with { type: 'json' };
 import {
   fitnessPayloadSchemas,
@@ -216,16 +218,23 @@ export function validateFitnessPayload(
   }
 }
 
-/** 已生成周期和已运行时段都是事实；普通编辑只能追加或结束当前时段。 */
+/**
+ * 已生成周期和已运行时段都是事实；普通编辑只能追加或结束当前时段。
+ *
+ * 比较前按当前协议投影两侧：云端保留的未来字段不参与迁移判断，旧客户端提交的已知字段
+ * 与云端事实一致时不会因为缺少未来字段被拒绝。
+ */
 export function validateFitnessTransition(
   type: FitnessEntityType,
   previous: Record<string, unknown>,
   next: Record<string, unknown>,
 ): void {
-  if (previous.created_at !== next.created_at) fail('创建时间不可修改');
+  const before = projectFitnessPayload(type, previous, CURRENT_CLIENT_LEVEL) as Record<string, unknown>;
+  const after = projectFitnessPayload(type, next, CURRENT_CLIENT_LEVEL) as Record<string, unknown>;
+  if (before.created_at !== after.created_at) fail('创建时间不可修改');
   if (type === 'fitness_workout') {
-    const before = previous as FitnessWorkoutPayload;
-    const after = next as FitnessWorkoutPayload;
+    const beforeWorkout = before as FitnessWorkoutPayload;
+    const afterWorkout = after as FitnessWorkoutPayload;
     for (const key of [
       'scheduled_date',
       'source_kind',
@@ -234,10 +243,10 @@ export function validateFitnessTransition(
       'source_template_id',
       'occurrence_key',
     ] as const)
-      if (before[key] !== after[key]) fail('训练来源或安排日期不可修改');
-    if (after.run_segments.length < before.run_segments.length) fail('运行时段不可删除');
-    for (const [index, segment] of before.run_segments.entries()) {
-      const updated = after.run_segments[index]!;
+      if (beforeWorkout[key] !== afterWorkout[key]) fail('训练来源或安排日期不可修改');
+    if (afterWorkout.run_segments.length < beforeWorkout.run_segments.length) fail('运行时段不可删除');
+    for (const [index, segment] of beforeWorkout.run_segments.entries()) {
+      const updated = afterWorkout.run_segments[index]!;
       if (
         updated.started_at !== segment.started_at ||
         (segment.ended_at !== null && updated.ended_at !== segment.ended_at)
@@ -246,21 +255,25 @@ export function validateFitnessTransition(
     }
   }
   if (type === 'fitness_plan') {
-    const before = previous as FitnessPlanPayload;
-    const after = next as FitnessPlanPayload;
+    const beforePlan = before as FitnessPlanPayload;
+    const afterPlan = after as FitnessPlanPayload;
     if (
-      after.status === 'in_progress' &&
-      before.generation_state.generated_cycles.length &&
-      before.start_date !== after.start_date &&
-      !after.generation_state.generated_cycles.some(
+      afterPlan.status === 'in_progress' &&
+      beforePlan.generation_state.generated_cycles.length &&
+      beforePlan.start_date !== afterPlan.start_date &&
+      !afterPlan.generation_state.generated_cycles.some(
         (cycle) =>
-          cycle.cycle_index >= before.generation_state.next_cycle_index && cycle.start_date === after.start_date,
+          cycle.cycle_index >= beforePlan.generation_state.next_cycle_index &&
+          cycle.start_date === afterPlan.start_date,
       )
     )
       fail('重选开始日期必须从该日期生成新周期');
-    if (after.generation_state.next_cycle_index < before.generation_state.next_cycle_index) fail('周期进度不可回退');
-    for (const cycle of before.generation_state.generated_cycles) {
-      const updated = after.generation_state.generated_cycles.find((item) => item.cycle_index === cycle.cycle_index);
+    if (afterPlan.generation_state.next_cycle_index < beforePlan.generation_state.next_cycle_index)
+      fail('周期进度不可回退');
+    for (const cycle of beforePlan.generation_state.generated_cycles) {
+      const updated = afterPlan.generation_state.generated_cycles.find(
+        (item) => item.cycle_index === cycle.cycle_index,
+      );
       if (!isDeepStrictEqual(cycle, updated)) fail('已生成周期不可重排');
     }
   }

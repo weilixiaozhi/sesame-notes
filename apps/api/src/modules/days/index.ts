@@ -7,4 +7,4 @@ export {
   DayEventPayloadSchema,
   DayDeletePayloadSchema,
 } from './day-event-schemas.js';
-export { dayEventSnapshot } from './day-event-snapshots.js';
+export { dayBookSnapshot, dayEventSnapshot } from './day-event-snapshots.js';

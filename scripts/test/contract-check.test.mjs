@@ -78,6 +78,37 @@ test('兼容门禁区分请求与响应枚举的扩大方向', () => {
   assert.deepEqual(findContractBreakingChanges(contract(undefined, wide), contract(undefined, narrow)), []);
 });
 
+test('兼容门禁允许请求对象新增可选字段，拒绝新增必填字段', () => {
+  const base = contract({
+    type: 'object',
+    required: ['member_id', 'amount'],
+    properties: {
+      member_id: { type: 'string' },
+      amount: { type: 'string' },
+    },
+  });
+  const optional = contract({
+    type: 'object',
+    required: ['member_id', 'amount'],
+    properties: {
+      member_id: { type: 'string' },
+      amount: { type: 'string' },
+      id: { type: 'string', pattern: '^[0-9a-f-]+$' },
+    },
+  });
+  assert.deepEqual(findContractBreakingChanges(base, optional), []);
+  const required = contract({
+    type: 'object',
+    required: ['member_id', 'amount', 'id'],
+    properties: {
+      member_id: { type: 'string' },
+      amount: { type: 'string' },
+      id: { type: 'string' },
+    },
+  });
+  assert.match(findContractBreakingChanges(base, required).join('\n'), /缺少必需字段 id/);
+});
+
 test('兼容门禁拒绝响应新增不兼容联合分支及无法解析的引用', () => {
   const narrow = { anyOf: [{ type: 'string' }, { type: 'null' }] };
   const wide = { anyOf: [{ type: 'string' }, { type: 'null' }, { type: 'integer' }] };

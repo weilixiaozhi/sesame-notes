@@ -41,6 +41,7 @@ import {
   registerFitnessStatisticsRoutes,
   registerFitnessTransferRoutes,
 } from './modules/fitness/index.js';
+import { registerClientLevel } from './shared/compat/client-level.js';
 import { ApiError, registerErrorHandler } from './shared/errors.js';
 import { safeRequestUrl, serializeAdminError, serializeRequest } from './shared/request-logging.js';
 import { createRateLimit } from './shared/rate-limit.js';
@@ -87,6 +88,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     app.decorateRequest('syncChangeIds');
     app.decorateRequest('operationMetrics');
     app.decorateRequest('realtimeRevalidationUserIds');
+    // 能力级别在全部路由之前解析，路由与领域模块只读取 request.clientLevel。
+    registerClientLevel(app);
     app.addHook('onRequest', (request, _reply, done) => {
       // 日志与后台策略使用同一规范路径，编码后的路由也必须过滤异常中的个人资料。
       if (safeRequestUrl(request.url) === '/api/v1/admin') {

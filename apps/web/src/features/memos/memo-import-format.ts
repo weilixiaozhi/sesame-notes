@@ -1,6 +1,6 @@
 import { assertUniqueJsonKeys } from '../../lib/transfer/json';
 import { z } from 'zod';
-import { deltaSchema, fieldsSchema, hasVisibleText, isWellFormed } from './memo-content';
+import { deltaSchema, fieldsSchema, hasVisibleText, isWellFormed, memoFieldsWithIds } from './memo-content';
 import type { MemoBook, MemoEntry } from './memo-content';
 
 const timestamp = z
@@ -85,7 +85,11 @@ export function importedMemoPayload(
     book_type: entry.book_type,
     title: entry.title,
     body_format: entry.body_format,
-    body: entry.body,
+    // 旧文件没有字段 ID，导入时生成新 UUID；已携带的 ID 原样保留。
+    body:
+      entry.book_type === 'credentials'
+        ? { fields: memoFieldsWithIds(fieldsSchema.parse(entry.body).fields) }
+        : entry.body,
     order_key: entry.order_key,
     created_at: entry.created_at,
     updated_at: entry.updated_at,

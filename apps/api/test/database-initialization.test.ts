@@ -12,7 +12,7 @@ import {
   haltLifecycleRun,
 } from './lifecycle-test-database.js';
 import { runLifecycleSetup } from './lifecycle-setup.js';
-import { fitnessPreferences } from './fitness-fixtures.js';
+import { fitnessPreferences, fitnessTemplate } from './fitness-fixtures.js';
 import { recurringOccurrenceId, registeredMemberId } from '../src/modules/accounting/index.js';
 import { createOwnedFixture, linkOwnedFixtureDependencies, removeOwnedFixture } from './owned-fixture-directory.js';
 const apiDirectory = join(import.meta.dirname, '..');
@@ -378,19 +378,61 @@ async function migrationSnapshot(database: PrismaClient) {
   }
 }
 
-/** 验证数据库函数支持可选默认热身休息，并继续拒绝非法数值及未声明字段。 */
+/** 验证数据库函数只约束已知字段：未声明字段允许保留，已知字段类型与取值范围继续拒绝。 */
 async function expectFitnessWarmupRestSeconds(database: PrismaClient): Promise<void> {
   try {
-    const base = fitnessPreferences();
-    const cases = [
-      { payload: base, valid: true },
-      { payload: { ...base, default_warmup_rest_seconds: 0 }, valid: true },
-      { payload: { ...base, default_warmup_rest_seconds: -1 }, valid: false },
-      { payload: { ...base, default_warmup_rest_seconds: 30, unknown: true }, valid: false },
+    const preferences = fitnessPreferences();
+    const template = fitnessTemplate();
+    const exercise = template.exercises[0]!;
+    const set = exercise.sets[0]!;
+    const cases: Array<{
+      kind: 'fitness_preferences' | 'fitness_template';
+      payload: object;
+      valid: boolean;
+    }> = [
+      { kind: 'fitness_preferences', payload: preferences, valid: true },
+      {
+        kind: 'fitness_preferences',
+        payload: { ...preferences, default_warmup_rest_seconds: 0 },
+        valid: true,
+      },
+      {
+        kind: 'fitness_preferences',
+        payload: { ...preferences, default_warmup_rest_seconds: -1 },
+        valid: false,
+      },
+      // 未声明字段允许保留，已知字段的类型错误仍必须拒绝。
+      {
+        kind: 'fitness_preferences',
+        payload: { ...preferences, default_warmup_rest_seconds: 30, unknown: true },
+        valid: true,
+      },
+      {
+        kind: 'fitness_preferences',
+        payload: { ...preferences, default_rest_seconds: '30' },
+        valid: false,
+      },
+      { kind: 'fitness_template', payload: { ...template, unknown: true }, valid: true },
+      {
+        kind: 'fitness_template',
+        payload: { ...template, exercises: [{ ...exercise, unknown: true }] },
+        valid: true,
+      },
+      {
+        kind: 'fitness_template',
+        payload: { ...template, exercises: [{ ...exercise, sets: [{ ...set, unknown: 1 }] }] },
+        valid: true,
+      },
+      {
+        kind: 'fitness_template',
+        payload: { ...template, exercises: [{ ...exercise, sets: [{ ...set, reps: 0 }] }] },
+        valid: false,
+      },
+      { kind: 'fitness_template', payload: { ...template, name: 123 }, valid: false },
     ];
     for (const entry of cases) {
       const rows = await database.$queryRaw<Array<{ valid: boolean }>>`
-        SELECT fitness_payload_valid('fitness_preferences', ${JSON.stringify(entry.payload)}::jsonb) AS valid
+        SELECT fitness_payload_valid(${entry.kind}, ${JSON.stringify(entry.payload)}::jsonb) AS valid
       `;
       expect(rows[0]!.valid, JSON.stringify(entry.payload)).toBe(entry.valid);
     }

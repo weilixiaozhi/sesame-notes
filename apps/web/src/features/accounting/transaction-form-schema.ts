@@ -25,6 +25,7 @@ export const transactionFormSchema = z.object({
     .refine((value) => entryNoteCharacters(value).length <= 20, '备注最多 20 个字'),
   payerId: z.string(),
   aaMode: z.enum(['0', '1', '2']),
-  splits: z.array(z.object({ memberId: z.string(), amount: z.string() })),
+  // id 是分摊稳定标识：编辑沿用服务端值，新行由客户端生成后随载荷提交。
+  splits: z.array(z.object({ id: z.string().min(1), memberId: z.string(), amount: z.string() })),
 });
 export type TransactionFormValues = z.infer<typeof transactionFormSchema>;

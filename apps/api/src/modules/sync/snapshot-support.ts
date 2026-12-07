@@ -17,7 +17,7 @@ import {
   TransactionSchema,
 } from '../../shared/contracts/accounting.js';
 import { visibleSyncChangeWhere } from './sync-version.js';
-import { ledgerArchiveFields, mapTransaction } from '../accounting/index.js';
+import { ledgerArchiveFields, mapTransactionForClient } from '../accounting/index.js';
 import { categorySnapshot, ledgerSnapshot, memberSnapshot, rateSnapshot, recurringSnapshot } from './sync-snapshots.js';
 
 /** 同步路由共用的 500 失败码，捕获与日志由公共执行器负责。 */
@@ -116,7 +116,7 @@ export function ledgerSerializers(reply: FastifyReply) {
   };
 }
 
-/** 单本与账号快照复用逐段写入，交易分批读取，不保留整份对象树。 */
+/** 单本与账号快照复用逐段写入，交易分批读取，不保留整份对象树；交易按客户端级别投影。 */
 export async function writeLedgerSnapshot(
   writer: SnapshotWriter,
   tx: Prisma.TransactionClient,
@@ -126,6 +126,7 @@ export async function writeLedgerSnapshot(
   catalogs: ReturnType<typeof snapshotCatalogs>,
   closeObject = true,
   includeRecurringState = false,
+  clientLevel: number,
 ): Promise<void> {
   const members = await tx.ledgerMember.findMany({ where: { ledgerId: ledger.id } });
   await writer.text('{"ledger":');
@@ -146,7 +147,7 @@ export async function writeLedgerSnapshot(
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       }),
     ),
-    (row) => codecs.transaction(mapTransaction(row)),
+    (row) => codecs.transaction(mapTransactionForClient(row, clientLevel)),
   );
   await writer.text(',"categories":');
   await writer.array(await catalogs.categories(ledger.ownerId), codecs.category);
@@ -166,7 +167,7 @@ export async function writeLedgerSnapshot(
   );
   await writer.text(',"exchange_rate_overrides":');
   await writer.array(await catalogs.rates(), codecs.rate);
-  if (includeRecurringState) await writeRecurringState(writer, tx, ledger.id, codecs);
+  if (includeRecurringState) await writeRecurringState(writer, tx, ledger.id, codecs, clientLevel);
   if (closeObject) await writer.text('}');
 }
 
@@ -176,6 +177,7 @@ async function writeRecurringState(
   tx: Prisma.TransactionClient,
   ledgerId: string,
   codecs: ReturnType<typeof ledgerSerializers>,
+  clientLevel: number,
 ): Promise<void> {
   try {
     await writer.text(',"recurring_state":{"rules":');
@@ -203,7 +205,10 @@ async function writeRecurringState(
         }),
       ),
       (row) =>
-        codecs.recurringStateOccurrence({ ...mapTransaction(row), deleted_at: row.deletedAt?.toISOString() ?? null }),
+        codecs.recurringStateOccurrence({
+          ...mapTransactionForClient(row, clientLevel),
+          deleted_at: row.deletedAt?.toISOString() ?? null,
+        }),
     );
     await writer.text('}');
   } catch (cause) {

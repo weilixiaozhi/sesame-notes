@@ -423,4 +423,38 @@ describe('个人健身真实 PostgreSQL 同步', () => {
       'invalid',
     );
   });
+
+  it('云端未来字段：旧客户端整包写入保留，读取投影省略，数据库接受额外键', async () => {
+    const session = await register();
+    const template = fitnessTemplate();
+    const create = change('fitness_template', template);
+    const created = (await push(session, create)).body.outcomes[0];
+    expect(created.status).toBe('accepted');
+    // 模拟更新客户端已写入的未来字段：直接落到 JSONB，开放校验允许额外键；
+    // 触发器要求 revision 严格 +1，模拟真实写入路径的版本推进。
+    await prisma.fitnessEntity.update({
+      where: { id: create.entity_id },
+      data: { payload: { ...template, future_label: '云端未来字段' }, revision: { increment: 1 } },
+    });
+    const futureRevision = await prisma.fitnessEntity.findUniqueOrThrow({
+      where: { id: create.entity_id },
+      select: { revision: true },
+    });
+    // 旧客户端（无能力头 = 级别 0）提交当前协议字段，服务端合并后必须保留云端未来字段。
+    const update = change('fitness_template', { ...template, name: '旧客户端改名' });
+    const updated = (
+      await push(session, {
+        ...update,
+        entity_id: create.entity_id,
+        sync_id: created.sync_id,
+        base_revision: futureRevision.revision,
+      })
+    ).body.outcomes[0];
+    expect(updated.status).toBe('accepted');
+    const row = await prisma.fitnessEntity.findUniqueOrThrow({ where: { id: create.entity_id } });
+    expect(row.payload).toMatchObject({ name: '旧客户端改名', future_label: '云端未来字段' });
+    const read = (await get(session)).fitness_templates.find((item: { id: string }) => item.id === create.entity_id);
+    expect(read).not.toHaveProperty('future_label');
+    expect(read.name).toBe('旧客户端改名');
+  });
 });

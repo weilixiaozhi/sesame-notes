@@ -32,7 +32,13 @@ let logoutTask: Promise<void> | null = null;
 let memoryInstallationId: string | null = null;
 const listeners = new Set<(next: Snapshot) => void>();
 const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('sesame-web-session');
-const publicApi = new ApiClient({ baseUrl: window.location.origin, getAccessToken: async () => null }).client;
+/** 本次发布的 Web 客户端能力级别；服务端据此投影当前版本无法识别的未来字段。 */
+const currentClientLevel = 1;
+const publicApi = new ApiClient({
+  baseUrl: window.location.origin,
+  getAccessToken: async () => null,
+  clientLevel: currentClientLevel,
+}).client;
 
 /** 只在内存保存会话，状态切换同步通知界面订阅者。 */
 function publish(next: Snapshot) {
@@ -140,6 +146,7 @@ function currentApi(): ApiClient['client'] {
     validateResponse: () => {
       assertGeneration(expected);
     },
+    clientLevel: currentClientLevel,
   }).client;
   client.use({
     /** 错误响应也必须先通过代际检查，随后才允许 SDK 判断是否刷新。 */

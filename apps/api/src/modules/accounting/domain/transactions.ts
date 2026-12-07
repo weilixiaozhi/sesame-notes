@@ -2,7 +2,12 @@ import type { Prisma, Category, PrismaClient, RecurringTransaction } from '@pris
 import { Type } from '@sinclair/typebox';
 
 import { ApiError } from '../../../shared/errors.js';
-import { AaModeSchema, parseAaMode, TransactionTypeSchema } from '../../../shared/contracts/accounting.js';
+import {
+  AaModeSchema,
+  parseAaMode,
+  TransactionSplitIdSchema,
+  TransactionTypeSchema,
+} from '../../../shared/contracts/accounting.js';
 import {
   AnyUuidSchema,
   CurrencySchema,
@@ -17,6 +22,8 @@ import { validateAaFields, type AaSplitInput } from '../money.js';
 const NullableEntityId = Type.Union([AnyUuidSchema, Type.Null()]);
 const BaseRevisionSchema = Type.Integer({ minimum: 0 });
 const SplitInput = Type.Object({
+  // 分摊稳定标识：编辑时客户端回传，旧客户端的载荷省略。
+  id: TransactionSplitIdSchema,
   // 参与人成员引用（UUID v4/v5 兼容）
   member_id: AnyUuidSchema,
   amount: PositiveAmountSchema,

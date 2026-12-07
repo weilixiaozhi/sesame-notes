@@ -4,8 +4,8 @@ import { Type } from '@sinclair/typebox';
 import type { ApiConfig } from '../../shared/api-config.js';
 import { authenticate, requireAuth, requireScopes } from '../auth/index.js';
 import { CursorSchema } from '../../shared/contracts/scalars.js';
-import { privateBookSnapshot } from '../private-books/index.js';
-import { DayBookSchema } from '../days/index.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
+import { DayBookSchema, dayBookSnapshot } from '../days/index.js';
 import { executeSync, fullSnapshotCursor } from './snapshot-support.js';
 /** 注册 /api/v1/sync/day-books 的权限、协议与业务编排。 */
 export function registerDayBooksRoutes(app: FastifyInstance, prisma: PrismaClient, config: ApiConfig): void {
@@ -23,6 +23,7 @@ export function registerDayBooksRoutes(app: FastifyInstance, prisma: PrismaClien
     async (request) =>
       executeSync(request, '读取日子本目录', async () => {
         const auth = requireAuth(request);
+        const clientLevel = requestClientLevel(request);
         return prisma.$transaction(
           async (tx) => {
             const books = await tx.dayBook.findMany({
@@ -30,7 +31,7 @@ export function registerDayBooksRoutes(app: FastifyInstance, prisma: PrismaClien
               orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             });
             return {
-              day_books: books.map((book) => privateBookSnapshot(book)),
+              day_books: books.map((book) => dayBookSnapshot(book, clientLevel)),
               server_cursor: (await fullSnapshotCursor(tx, config)).toString(),
             };
           },

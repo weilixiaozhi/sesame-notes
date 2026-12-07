@@ -36,7 +36,14 @@ export {
 } from './domain/transactions.js';
 export { exchangeRateOverrideId } from './entity-id.js';
 export { deleteLedgerRecord } from './ledger-mutations.js';
-export { categoryPayload, ledgerArchiveFields, ledgerPayload, mapTransaction, mapRecurring } from './mappers.js';
+export {
+  categoryPayload,
+  ledgerArchiveFields,
+  ledgerPayload,
+  mapTransaction,
+  mapTransactionForClient,
+  mapRecurring,
+} from './mappers.js';
 export { registeredMemberId } from './member-id.js';
 export { createdByMemberIdFor, resolvePayerMember, resolveSplitMembers } from './member-refs.js';
 export { validateAaFields, type AaSplitInput } from './money.js';

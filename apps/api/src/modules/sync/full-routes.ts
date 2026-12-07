@@ -8,6 +8,7 @@ import { authenticate, requireAuth, requireScopes } from '../auth/index.js';
 import { ApiError } from '../../shared/errors.js';
 import { AnyUuidSchema, CursorSchema, UuidSchema } from '../../shared/contracts/scalars.js';
 import { getLedgerReadAccess } from '../accounting/index.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
 import {
   executeSync,
   ledgerSnapshotFields,
@@ -73,6 +74,7 @@ export function registerFullRoutes(app: FastifyInstance, prisma: PrismaClient, c
                 snapshotCatalogs(tx, auth.userId),
                 false,
                 includeRecurringState === true,
+                requestClientLevel(request),
               );
               await writer.text(',"server_cursor":');
               await writer.value((await fullSnapshotCursor(tx, config)).toString());

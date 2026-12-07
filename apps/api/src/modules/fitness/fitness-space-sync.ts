@@ -6,7 +6,8 @@ import {
   type SyncMutationEnvelope,
   type PushOutcome,
 } from '../../shared/sync-mutation.js';
-import { preparePrivateBookWrite, privateBookConflictOutcome, privateBookSnapshot } from '../private-books/index.js';
+import { preparePrivateBookWrite, privateBookConflictOutcome } from '../private-books/index.js';
+import { fitnessSpaceSnapshot } from './fitness-space-snapshots.js';
 import type { SyncTransaction } from '../../shared/sync-transaction.js';
 import { createChange } from '../sync-events/index.js';
 
@@ -16,6 +17,7 @@ export async function applyFitnessSpaceChange(
   auth: { userId: string; deviceId: string },
   change: SyncMutationEnvelope,
   retentionMinCursor: bigint,
+  clientLevel: number,
 ): Promise<PushOutcome> {
   const id = change.fitness_space_id;
   if (
@@ -44,7 +46,7 @@ export async function applyFitnessSpaceChange(
   if (current && current.syncId !== change.sync_id)
     throw new ApiError(412, 'SYNC_ID_MISMATCH', '健身空间同步身份已变化');
   if (hasSyncRevisionConflict(change, current))
-    return privateBookConflictOutcome(change, current, (row) => privateBookSnapshot(row as FitnessSpace));
+    return privateBookConflictOutcome(change, current, (row) => fitnessSpaceSnapshot(row as FitnessSpace, clientLevel));
   const { restoring, data } = await preparePrivateBookWrite(
     tx,
     { fitnessSpaceId: id },
@@ -68,7 +70,7 @@ export async function applyFitnessSpaceChange(
     'fitness_space',
     id,
     change.action,
-    privateBookSnapshot(saved),
+    fitnessSpaceSnapshot(saved),
     new Date(),
     null,
     change.mutation_id,

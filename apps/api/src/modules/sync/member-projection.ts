@@ -18,6 +18,7 @@ export async function applyMember(
   auth: { userId: string; deviceId: string },
   change: PushChange,
   updatedAt: Date,
+  _clientLevel: number,
 ): Promise<ApplyOutcome> {
   const ledgerId = requireLedgerId(change);
   const access = await getLedgerWriteAccess(tx, auth.userId, ledgerId, 'editor');

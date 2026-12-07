@@ -11,6 +11,7 @@ import { ErrorSchema } from '../../shared/contracts/errors.js';
 import { ApiError } from '../../shared/errors.js';
 import { DateRangeQuerySchema, dateRange } from '../../shared/date-range.js';
 import { execute } from '../../shared/execute.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
 import { decodeTransactionCursor, encodeTransactionCursor } from '../../shared/pagination.js';
 import { authenticate, requireAuth, requireScopes } from '../auth/index.js';
 import { MemoEntrySchema, memoEntrySnapshot } from '../memos/index.js';
@@ -87,6 +88,7 @@ export function registerOnlineReadRoutes(app: FastifyInstance, prisma: PrismaCli
         const { userId } = requireAuth(request);
         const { memo_book_id: id } = request.params as { memo_book_id: string };
         const query = request.query as PageQuery;
+        const clientLevel = requestClientLevel(request);
         return prisma.$transaction(
           async (tx) => {
             const book = await tx.memoBook.findFirst({ where: { id, ownerId: userId, deletedAt: null } });
@@ -111,7 +113,10 @@ export function registerOnlineReadRoutes(app: FastifyInstance, prisma: PrismaCli
                 JSON.stringify({ v: 2, k: last.orderKey!.toString(), i: last.id }),
               ).toString('base64url');
             }
-            return { items: page.items.map((row) => memoEntrySnapshot(row, book)), next_cursor: page.next_cursor };
+            return {
+              items: page.items.map((row) => memoEntrySnapshot(row, book, clientLevel)),
+              next_cursor: page.next_cursor,
+            };
           },
           { isolationLevel: 'RepeatableRead' },
         );
@@ -138,6 +143,7 @@ export function registerOnlineReadRoutes(app: FastifyInstance, prisma: PrismaCli
         const { day_book_id: id } = request.params as { day_book_id: string };
         const query = request.query as PageQuery;
         const { limit, before } = pageOptions(query);
+        const clientLevel = requestClientLevel(request);
         return prisma.$transaction(
           async (tx) => {
             const book = await tx.dayBook.findFirst({ where: { id, ownerId: userId, deletedAt: null } });
@@ -150,7 +156,7 @@ export function registerOnlineReadRoutes(app: FastifyInstance, prisma: PrismaCli
             });
             const page = pageRows(rows, limit);
             return {
-              items: page.items.map((row) => dayEventSnapshot(row, book.syncId)),
+              items: page.items.map((row) => dayEventSnapshot(row, book.syncId, clientLevel)),
               next_cursor: page.next_cursor,
             };
           },
@@ -234,6 +240,7 @@ export function registerOnlineReadRoutes(app: FastifyInstance, prisma: PrismaCli
           const { fitness_space_id: id } = request.params as { fitness_space_id: string };
           const query = request.query as PageQuery;
           const { limit, before } = pageOptions(query);
+          const clientLevel = requestClientLevel(request);
           return prisma.$transaction(
             async (tx) => {
               const space = await tx.fitnessSpace.findFirst({ where: { id, ownerId: userId, deletedAt: null } });
@@ -258,7 +265,10 @@ export function registerOnlineReadRoutes(app: FastifyInstance, prisma: PrismaCli
                 take: limit + 1,
               });
               const page = pageRows(rows, limit);
-              return { items: page.items.map((row) => fitnessSnapshot(row, space)), next_cursor: page.next_cursor };
+              return {
+                items: page.items.map((row) => fitnessSnapshot(row, space, clientLevel)),
+                next_cursor: page.next_cursor,
+              };
             },
             { isolationLevel: 'RepeatableRead' },
           );

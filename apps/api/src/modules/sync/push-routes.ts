@@ -155,7 +155,14 @@ export function registerPushRoutes(app: FastifyInstance, prisma: PrismaClient, c
               await withSyncTransaction(prisma, async (tx) => {
                 // 每条 mutation 都重新取得写锁；上一条提交后撤销的会话不能继续推送后续项。
                 if (!(await currentSessionAccess(tx, auth))) throw new ApiError(401, 'UNAUTHORIZED', '登录状态已失效');
-                return applyChange(tx, auth, change, updatedAt, BigInt(config.syncRetentionMinCursor));
+                return applyChange(
+                  tx,
+                  auth,
+                  change,
+                  updatedAt,
+                  BigInt(config.syncRetentionMinCursor),
+                  request.clientLevel,
+                );
               }),
             );
           } catch (error) {

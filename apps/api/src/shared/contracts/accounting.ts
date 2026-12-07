@@ -34,10 +34,14 @@ export function formatAaMode(value: number | null | undefined): '0' | '1' | '2' 
   return String(value) as '0' | '1' | '2';
 }
 
+// 分摊行稳定标识：由服务端生成或客户端离线创建时生成 v4；旧客户端的载荷不含该字段。
+export const TransactionSplitIdSchema = Type.Optional(UuidSchema);
+
 export const TransactionSplitSchema = Type.Object(
   {
     // 分摊必须保留成员引用；成员退出或移除后仍由同一 ID 承载历史身份。
     member_id: AnyUuidSchema,
+    id: TransactionSplitIdSchema,
     amount: PositiveAmountSchema,
   },
   { $id: 'TransactionSplit' },

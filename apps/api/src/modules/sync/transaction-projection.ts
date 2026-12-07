@@ -13,7 +13,7 @@ import {
   type AaSplitInput,
   type TransactionMutationResult,
   getLedgerWriteAccess,
-  mapTransaction,
+  mapTransactionForClient,
   parseOccurrenceDate,
   recurringOccurrenceId,
   recurringToday,
@@ -33,7 +33,10 @@ import {
 } from './projection-support.js';
 
 /** 构造 revision 冲突结果：携带当前版本、删除标记与完整实体快照供 UI 决策。 */
-function conflictOutcome(current: Prisma.TransactionGetPayload<{ include: { splits: true } }> | null): ApplyOutcome {
+function conflictOutcome(
+  current: Prisma.TransactionGetPayload<{ include: { splits: true } }> | null,
+  clientLevel: number,
+): ApplyOutcome {
   if (!current) {
     return { status: 'conflict', current_revision: 0, current_deleted: false, current_entity: null };
   }
@@ -46,12 +49,12 @@ function conflictOutcome(current: Prisma.TransactionGetPayload<{ include: { spli
       current_entity: null,
     };
   }
-  // 领域层已在当前同步事务中读取完整快照，版本与内容必须来自同一份结果。
+  // 领域层已在当前同步事务中读取完整快照；快照同样按客户端级别投影后才返回。
   return {
     status: 'conflict',
     current_revision: current.revision,
     current_deleted: false,
-    current_entity: mapTransaction(current),
+    current_entity: mapTransactionForClient(current, clientLevel),
   };
 }
 
@@ -70,6 +73,7 @@ export async function applyTransaction(
   change: PushChange,
   updatedAt: Date,
   requestHash: string,
+  clientLevel: number,
 ): Promise<ApplyOutcome> {
   const ledgerId = requireLedgerId(change).toLowerCase();
   const access = await getLedgerWriteAccess(tx, auth.userId, ledgerId, 'editor');
@@ -99,7 +103,7 @@ export async function applyTransaction(
       mutationId: change.mutation_id,
       requestHash,
     });
-    return mapPushTransactionMutation(result, true);
+    return mapPushTransactionMutation(result, true, clientLevel);
   }
 
   // ---- upsert：先做与 REST 一致的载荷校验，再走 create/update 状态机 ----
@@ -126,7 +130,7 @@ export async function applyTransaction(
       status: 'ignored',
       current_revision: current.revision,
       current_deleted: current.deletedAt !== null,
-      current_entity: current.deletedAt ? null : mapTransaction(current),
+      current_entity: current.deletedAt ? null : mapTransactionForClient(current, clientLevel),
     };
   }
   const categoryId = optionalAnyUuid(payload, 'category_id');
@@ -209,7 +213,7 @@ export async function applyTransaction(
 
   if (!current) {
     // CREATE：期望实体不存在 → revision 1；客户端声明 base>0（认为已存在）→ CONFLICT
-    if (base !== undefined && base > 0) return conflictOutcome(null);
+    if (base !== undefined && base > 0) return conflictOutcome(null, clientLevel);
     // 同步提交锁保证读取与创建串行；存储失败由事务回滚并交给请求错误边界处理。
     const result = await createTransactionMutation(tx, auth, {
       data: {
@@ -228,6 +232,7 @@ export async function applyTransaction(
       mutationId: change.mutation_id,
       requestHash,
       recurringCursor: occurrenceDate && recurring ? recurring : undefined,
+      clientLevel,
     });
     return { status: 'applied', revision: result.revision, changeId: result.changeId };
   }
@@ -245,12 +250,17 @@ export async function applyTransaction(
     updatedAt,
     mutationId: change.mutation_id,
     requestHash,
+    clientLevel,
   });
-  return mapPushTransactionMutation(result, false);
+  return mapPushTransactionMutation(result, false, clientLevel);
 }
 
 /** 把共享 mutation core 的结果映射为 push 的 per-mutation 状态。 */
-function mapPushTransactionMutation(result: TransactionMutationResult, ignoreAbsentDelete: boolean): ApplyOutcome {
+function mapPushTransactionMutation(
+  result: TransactionMutationResult,
+  ignoreAbsentDelete: boolean,
+  clientLevel: number,
+): ApplyOutcome {
   if (result.status === 'applied') {
     return { status: 'applied', revision: result.revision, changeId: result.changeId };
   }
@@ -260,5 +270,5 @@ function mapPushTransactionMutation(result: TransactionMutationResult, ignoreAbs
   if (ignoreAbsentDelete && (result.status === 'not_found' || result.status === 'deleted')) {
     return { status: 'ignored' };
   }
-  return conflictOutcome(result.current);
+  return conflictOutcome(result.current, clientLevel);
 }

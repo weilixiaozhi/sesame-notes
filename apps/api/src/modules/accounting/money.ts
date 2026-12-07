@@ -1,6 +1,8 @@
 import { ANY_UUID_PATTERN, POSITIVE_AMOUNT_PATTERN } from '../../shared/contracts/scalars.js';
 
 export type AaSplitInput = {
+  /** 分摊稳定标识：当前级别客户端离线创建时生成，旧客户端不携带。 */
+  id?: string | null;
   member_id?: string | null;
   amount: string;
 };

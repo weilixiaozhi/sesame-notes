@@ -57,6 +57,31 @@ describe('客户端兼容交换格式导出', () => {
     const exported = JSON.parse(memoExportJson(book, [withImage], 'export', book.created_at));
     expect(exported.books[0].entries[0].body).toEqual(withImage.body);
   });
+  it('账号字段导出 v2 时去掉字段 ID，旧客户端仍可直接导入', () => {
+    const fieldId = '9f8e7d6c-5b4a-4392-8171-60514f3e2d1c';
+    const credentialsBook: MemoBook = { ...book, type: 'credentials' };
+    const card: MemoEntry = {
+      ...entry,
+      book_type: 'credentials',
+      body_format: 'fields_v1',
+      body: {
+        fields: [
+          { label: '账号', value: 'alice', id: fieldId },
+          { label: '密码', value: 'secret' },
+        ],
+      },
+      order_key: '0',
+    };
+    const exported = JSON.parse(memoExportJson(credentialsBook, [card], 'export', book.created_at));
+    expect(exported.schema_version).toBe(2);
+    expect(exported.books[0].entries[0].body).toEqual({
+      fields: [
+        { label: '账号', value: 'alice' },
+        { label: '密码', value: 'secret' },
+      ],
+    });
+    expect(JSON.stringify(exported)).not.toContain(fieldId);
+  });
   it('日子CSV保留农历而非把原始日期换成公历', () => {
     const dayBook: DayBook = {
       id: book.id,

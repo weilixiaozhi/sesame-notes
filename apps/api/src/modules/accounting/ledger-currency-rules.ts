@@ -8,7 +8,7 @@ type CurrencyTransaction = {
   currencyCode: string;
   aaMode: 0 | 1 | 2 | null;
   payerMemberId: string | null;
-  splits: Array<{ memberId: string; amount: string }>;
+  splits: Array<{ id: string; memberId: string; amount: string }>;
 };
 
 /** 与移动端一致按十位小数、银行家舍入换算，使用整数避免大金额被浮点或 Decimal 默认精度截断。 */
@@ -29,6 +29,7 @@ export function recalculateCurrencyTransaction(
       transaction.aaMode,
       transaction.splits.map((split) => ({ member_id: split.memberId, amount: split.amount })),
     );
+    // 换算保留每行的稳定 id，换币不会让客户端持有的分摊身份失效。
     const splits = transaction.splits
       .map((split) => ({ ...split }))
       .sort((left, right) => left.memberId.localeCompare(right.memberId));

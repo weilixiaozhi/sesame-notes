@@ -7,6 +7,7 @@ import type { ApiConfig } from '../../shared/api-config.js';
 import { authenticate, requireAuth, requireScopes } from '../auth/index.js';
 import { CategorySchema, ExchangeRateOverrideSchema } from '../../shared/contracts/accounting.js';
 import { AnyUuidSchema, CursorSchema } from '../../shared/contracts/scalars.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
 import { accessibleLedgerWhere } from '../accounting/index.js';
 import {
   executeSync,
@@ -68,6 +69,7 @@ export function registerAccountingFullRoutes(app: FastifyInstance, prisma: Prism
                   catalogs,
                   true,
                   includeRecurringState === true,
+                  requestClientLevel(request),
                 );
               }
               await writer.text(']');

@@ -6,6 +6,7 @@ import { AnyUuidSchema, UuidSchema } from '../../shared/contracts/scalars.js';
 import { ApiError } from '../../shared/errors.js';
 import { execute } from '../../shared/execute.js';
 import { authenticate, requireAuth, requireScopes } from '../auth/index.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
 import { fitnessPayloadSchemas, type FitnessWorkoutPayload, type FitnessPlanPayload } from './fitness-schemas.js';
 import { fitnessSnapshot } from './fitness-sync.js';
 import { fitnessCalendar, fitnessDateContext, summarizeFitness } from './fitness-statistics.js';
@@ -137,6 +138,7 @@ export function registerFitnessStatisticsRoutes(app: FastifyInstance, prisma: Pr
           workout_id: string;
         };
         const query = request.query as { sync_id?: string };
+        const clientLevel = requestClientLevel(request);
         return prisma.$transaction(
           async (tx) => {
             const space = await tx.fitnessSpace.findFirst({ where: { id, ownerId: userId, deletedAt: null } });
@@ -147,7 +149,7 @@ export function registerFitnessStatisticsRoutes(app: FastifyInstance, prisma: Pr
               where: { id: workoutId, fitnessSpaceId: id, entityType: 'fitness_workout', deletedAt: null },
             });
             if (!row) throw new ApiError(404, 'FITNESS_WORKOUT_NOT_FOUND', '训练不存在或已删除');
-            return fitnessSnapshot(row, space);
+            return fitnessSnapshot(row, space, clientLevel);
           },
           { isolationLevel: 'RepeatableRead' },
         );

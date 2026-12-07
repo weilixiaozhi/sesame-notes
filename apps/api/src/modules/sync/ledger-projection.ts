@@ -23,6 +23,7 @@ export async function applyLedgerArchive(
   change: PushChange,
   updatedAt: Date,
   requestHash: string,
+  _clientLevel: number,
 ): Promise<ApplyOutcome> {
   try {
     if (change.ledger_id !== change.entity_id || change.action !== 'upsert') {
@@ -116,6 +117,7 @@ export async function applyLedger(
   change: PushChange,
   updatedAt: Date,
   retentionMinCursor: bigint,
+  _clientLevel: number,
 ): Promise<ApplyOutcome> {
   if (change.ledger_id !== change.entity_id)
     throw new ApiError(400, 'INVALID_LEDGER_SCOPE', '账本变更的 ledger_id 必须等于 entity_id');

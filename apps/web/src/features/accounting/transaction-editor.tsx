@@ -20,6 +20,7 @@ import { ForeignAmountTools } from './foreign-amount-tools';
 import { createTransactionSubmitter } from './transaction-submit';
 import { createTransactionUpdater, TransactionEditConflict } from './transaction-update';
 import { entryNoteCharacters, transactionFormSchema, type TransactionFormValues } from './transaction-form-schema';
+import { transactionSplitDrafts, transactionSplitInputs } from './transaction-splits';
 import { CurrencyPicker } from './currency-picker';
 import { TransactionCategoryPicker } from './transaction-category-picker';
 import './transaction-editor.css';
@@ -66,17 +67,7 @@ export function TransactionEditor({
   const initialCategoryId = existing?.category_id ?? (!existing && categoriesReady ? firstCategory?.id : '') ?? '';
   const categoryInitialized = useRef(!!existing || !!initialCategoryId);
   const composingNote = useRef(false);
-  const [initialSplits] = useState(() => {
-    if (!existing?.splits.length) return [];
-    const amounts = convertSplitAmounts(
-      existing.splits.map((split) => split.amount),
-      existing.native_amount,
-      roundEntryAmount(existing.amount),
-      existing.splits.findIndex((split) => split.member_id === existing.payer_member_id),
-      2,
-    );
-    return existing.splits.map((split, index) => ({ memberId: split.member_id, amount: amounts[index]! }));
-  });
+  const [initialSplits] = useState(() => transactionSplitDrafts(existing));
   const form = useForm<TransactionFormValues>({
     resolver: zodResolver(transactionFormSchema),
     defaultValues: {
@@ -177,13 +168,7 @@ export function TransactionEditor({
                 values.payerId ||
                 (values.aaMode === '2' ? payerId : editBase?.payer_member_id === null ? undefined : null),
               aa_mode: values.aaMode,
-              splits:
-                values.aaMode === '2'
-                  ? values.splits.map((split, index) => ({
-                      member_id: split.memberId,
-                      amount: splitAmounts[index]!,
-                    }))
-                  : [],
+              splits: values.aaMode === '2' ? transactionSplitInputs(values.splits, splitAmounts) : [],
             }
           : {}),
       };

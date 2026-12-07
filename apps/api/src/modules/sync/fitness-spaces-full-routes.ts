@@ -7,8 +7,8 @@ import type { ApiConfig } from '../../shared/api-config.js';
 import { authenticate, requireAuth, requireScopes } from '../auth/index.js';
 import { ApiError } from '../../shared/errors.js';
 import { AnyUuidSchema, CursorSchema, UuidSchema } from '../../shared/contracts/scalars.js';
-import { privateBookSnapshot } from '../private-books/index.js';
-import { fitnessPayloadSchemas, fitnessSnapshot, FitnessSpaceSchema } from '../fitness/index.js';
+import { fitnessPayloadSchemas, fitnessSnapshot, FitnessSpaceSchema, fitnessSpaceSnapshot } from '../fitness/index.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
 import { executeSync, fullSnapshotCursor } from './snapshot-support.js';
 /** 注册 /api/v1/sync/fitness-spaces/full 的权限、协议与业务编排。 */
 export function registerFitnessSpacesFullRoutes(app: FastifyInstance, prisma: PrismaClient, config: ApiConfig): void {
@@ -50,6 +50,7 @@ export function registerFitnessSpacesFullRoutes(app: FastifyInstance, prisma: Pr
     async (request, reply) =>
       executeSync(request, '读取健身完整快照', async () => {
         const auth = requireAuth(request);
+        const clientLevel = requestClientLevel(request);
         return sendSnapshot(reply, config.storagePath, (writer) =>
           prisma.$transaction(
             async (tx) => {
@@ -61,7 +62,10 @@ export function registerFitnessSpacesFullRoutes(app: FastifyInstance, prisma: Pr
               if (query.sync_id !== undefined && query.sync_id !== space.syncId)
                 throw new ApiError(412, 'SYNC_ID_MISMATCH', '健身空间同步身份已变化');
               await writer.text('{"fitness_space":');
-              await writer.value(privateBookSnapshot(space), reply.compileSerializationSchema(FitnessSpaceSchema));
+              await writer.value(
+                fitnessSpaceSnapshot(space, clientLevel),
+                reply.compileSerializationSchema(FitnessSpaceSchema),
+              );
               for (const [key, schema] of Object.entries(fitnessSnapshotFields)) {
                 const type = key === 'fitness_preferences' ? key : key.slice(0, -1);
                 await writer.text(`,${JSON.stringify(key)}:`);
@@ -77,7 +81,7 @@ export function registerFitnessSpacesFullRoutes(app: FastifyInstance, prisma: Pr
                       }),
                     16,
                   ),
-                  (row) => serialize(fitnessSnapshot(row, space)),
+                  (row) => serialize(fitnessSnapshot(row, space, clientLevel)),
                 );
               }
               await writer.text(',"server_cursor":');

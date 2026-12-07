@@ -14,6 +14,7 @@ import {
   AaModeSchema,
   ExchangeRateOverrideSchema,
   RecurringTransactionSchema,
+  TransactionSplitIdSchema,
 } from '../../shared/contracts/accounting.js';
 
 import type { SyncMutationEnvelope } from '../../shared/sync-mutation.js';
@@ -48,6 +49,8 @@ export const TransactionSyncPayloadSchema = Type.Object({
   splits: Type.Union([
     Type.Array(
       Type.Object({
+        // 分摊稳定标识：当前级别的客户端携带，旧客户端的载荷省略。
+        id: TransactionSplitIdSchema,
         member_id: AnyUuidSchema,
         amount: PositiveAmountSchema,
       }),
@@ -124,7 +127,13 @@ export const SyncPushChangeSchema = Type.Union([
 const TransactionPushEnvelopePayload = Type.Object({
   ...TransactionHistorySyncPayloadSchema.properties,
   splits: Type.Union([
-    Type.Array(Type.Object({ member_id: Type.Optional(Type.Unknown()), amount: PositiveAmountSchema })),
+    Type.Array(
+      Type.Object({
+        id: TransactionSplitIdSchema,
+        member_id: Type.Optional(Type.Unknown()),
+        amount: PositiveAmountSchema,
+      }),
+    ),
     Type.Null(),
   ]),
 });

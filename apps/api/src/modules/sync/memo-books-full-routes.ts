@@ -4,6 +4,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { ApiConfig } from '../../shared/api-config.js';
+import { requestClientLevel } from '../../shared/compat/client-level.js';
 import { authenticate, requireAuth, requireScopes } from '../auth/index.js';
 import { ApiError } from '../../shared/errors.js';
 import { AnyUuidSchema, CursorSchema, UuidSchema } from '../../shared/contracts/scalars.js';
@@ -33,6 +34,8 @@ export function registerMemoBooksFullRoutes(app: FastifyInstance, prisma: Prisma
       executeSync(request, '读取备忘录本完整快照', async () => {
         const auth = requireAuth(request);
         const query = request.query as { memo_book_id: string; sync_id?: string };
+        // 正文投影必须在序列化前完成，快照流直接写出当前客户端能理解的协议内容。
+        const clientLevel = requestClientLevel(request);
         return sendSnapshot(reply, config.storagePath, (writer) =>
           prisma.$transaction(
             async (tx) => {
@@ -43,7 +46,7 @@ export function registerMemoBooksFullRoutes(app: FastifyInstance, prisma: Prisma
               if (query.sync_id !== undefined && query.sync_id !== book.syncId)
                 throw new ApiError(412, 'SYNC_ID_MISMATCH', '备忘录本同步身份已变化');
               await writer.text('{"memo_book":');
-              await writer.value(memoBookSnapshot(book), reply.compileSerializationSchema(MemoBookSchema));
+              await writer.value(memoBookSnapshot(book, clientLevel), reply.compileSerializationSchema(MemoBookSchema));
               await writer.text(',"memo_entries":');
               const serialize = reply.compileSerializationSchema(MemoEntrySchema);
               await writer.array(
@@ -60,7 +63,7 @@ export function registerMemoBooksFullRoutes(app: FastifyInstance, prisma: Prisma
                     }),
                   16,
                 ),
-                (row) => serialize(memoEntrySnapshot(row, book)),
+                (row) => serialize(memoEntrySnapshot(row, book, clientLevel)),
               );
               await writer.text(',"server_cursor":');
               await writer.value((await fullSnapshotCursor(tx, config)).toString());

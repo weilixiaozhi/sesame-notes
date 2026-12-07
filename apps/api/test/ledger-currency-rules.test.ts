@@ -3,6 +3,8 @@ import { recalculateCurrencyTransaction } from '../src/modules/accounting/testin
 
 const first = '00000000-0000-4000-8000-000000000001';
 const payer = '00000000-0000-4000-8000-000000000002';
+const firstSplit = '10000000-0000-4000-8000-000000000001';
+const payerSplit = '10000000-0000-4000-8000-000000000002';
 const transaction = {
   amount: '10',
   nativeAmount: '70',
@@ -38,8 +40,8 @@ it('AA按比例换算并把舍入余数给付款成员，分摊总额严格等�
         aaMode: 2,
         payerMemberId: payer,
         splits: [
-          { memberId: first, amount: '1' },
-          { memberId: payer, amount: '2' },
+          { id: firstSplit, memberId: first, amount: '1' },
+          { id: payerSplit, memberId: payer, amount: '2' },
         ],
       },
       'USD',
@@ -48,8 +50,8 @@ it('AA按比例换算并把舍入余数给付款成员，分摊总额严格等�
   ).toEqual({
     nativeAmount: '1',
     splits: [
-      { memberId: first, amount: '0.3333333333' },
-      { memberId: payer, amount: '0.6666666667' },
+      { id: firstSplit, memberId: first, amount: '0.3333333333' },
+      { id: payerSplit, memberId: payer, amount: '0.6666666667' },
     ],
   });
 });
@@ -67,7 +69,7 @@ it('溢出或换算小于最小正金额时拒绝操作', () => {
 it('无效现有AA总额拒绝换算，避免改写损坏记录', () => {
   expect(() =>
     recalculateCurrencyTransaction(
-      { ...transaction, aaMode: 2, splits: [{ memberId: first, amount: '1' }] },
+      { ...transaction, aaMode: 2, splits: [{ id: firstSplit, memberId: first, amount: '1' }] },
       'USD',
       {},
     ),

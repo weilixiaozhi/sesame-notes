@@ -144,6 +144,15 @@ it('普通鉴权请求与批量操作均禁止浏览器缓存私人数据', asyn
   expect(business.every((request) => request.cache === 'no-store')).toBe(true);
 });
 
+it('公共认证请求与账号请求统一携带客户端能力级别', async () => {
+  await mount();
+  await module.api.GET('/api/v1/ledgers');
+  const publicRequest = sent.find((request) => new URL(request.url).pathname.endsWith('/auth/browser/refresh'));
+  const accountRequest = sent.find((request) => new URL(request.url).pathname === '/api/v1/ledgers');
+  expect(publicRequest?.headers.get('x-sesame-client-level')).toBe('1');
+  expect(accountRequest?.headers.get('x-sesame-client-level')).toBe('1');
+});
+
 afterEach(() => {
   module?.queryClient.clear();
   vi.unstubAllGlobals();

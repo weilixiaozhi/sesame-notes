@@ -308,7 +308,10 @@ describe('Transaction/AA member 引用', () => {
       ]),
     });
     const event = await prisma.syncChange.findFirstOrThrow({ where: { entityId: txnId, action: 'upsert' } });
-    expect(event.payload).toMatchObject({ splits: expect.arrayContaining(splits) });
+    // 同步事件保存完整快照（含分摊稳定 id）；读取时由投影按客户端级别决定是否下发。
+    expect(event.payload).toMatchObject({
+      splits: expect.arrayContaining(splits.map((split) => expect.objectContaining(split))),
+    });
   });
 
   it('同账本 FK 约束：跨账本 split 参与人拒绝（invalid）', async () => {
