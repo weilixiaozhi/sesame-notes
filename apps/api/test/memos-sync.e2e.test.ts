@@ -668,3 +668,148 @@ it('账号字段 ID 在旧客户端写入后保持稳定，读取按级别投影
     throw new Error('账号字段 ID 兼容验证失败', { cause });
   }
 });
+
+it('旧客户端重排卡片字段后 ID 跟随字段名，派生冲突向后探测且重复 ID 被拒绝', async () => {
+  try {
+    const owner = await register();
+    const bookId = randomUUID();
+    const created = await push(
+      owner,
+      change(bookId, { payload: { name: '字段重排', type: 'credentials', created_at: time, updated_at: time } }),
+    );
+    expect(created.status).toBe(200);
+    const syncId = created.body.outcomes[0].sync_id;
+    const entryId = randomUUID();
+    const card = (fields: unknown[], baseRevision: number, updatedAt: string) =>
+      change(bookId, {
+        entity_type: 'memo_entry',
+        entity_id: entryId,
+        sync_id: syncId,
+        base_revision: baseRevision,
+        updated_at: updatedAt,
+        payload: {
+          book_type: 'credentials',
+          title: '字段重排',
+          body_format: 'fields_v1',
+          body: { fields },
+          order_key: '0',
+          created_at: time,
+          updated_at: updatedAt,
+        },
+      });
+    const accountId = uuidV5(entryId, 'memo-field:0');
+    const passwordId = uuidV5(entryId, 'memo-field:1');
+    const insertedId = uuidV5(entryId, 'memo-field:2');
+    // 旧客户端建卡不发送字段 ID，服务端按位置派生稳定 ID 后持久化。
+    const initial = await push(
+      owner,
+      card(
+        [
+          { label: '账号', value: 'alice' },
+          { label: '密码', value: 'secret' },
+        ],
+        0,
+        time,
+      ),
+      0,
+    );
+    expect(initial.body.outcomes[0], initial.body.outcomes[0].message).toMatchObject({
+      status: 'accepted',
+      revision: 1,
+    });
+    expect(await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } })).toMatchObject({
+      body: {
+        fields: [
+          { id: accountId, label: '账号', value: 'alice' },
+          { id: passwordId, label: '密码', value: 'secret' },
+        ],
+      },
+    });
+    // 旧客户端交换两列并改值：ID 跟随字段名，不按新位置互换。
+    const swapped = await push(
+      owner,
+      card(
+        [
+          { label: '密码', value: 'new-secret' },
+          { label: '账号', value: 'bob' },
+        ],
+        1,
+        '2026-09-08T01:03:04.567Z',
+      ),
+      0,
+    );
+    expect(swapped.body.outcomes[0], swapped.body.outcomes[0].message).toMatchObject({
+      status: 'accepted',
+      revision: 2,
+    });
+    const swappedBody = {
+      fields: [
+        { id: passwordId, label: '密码', value: 'new-secret' },
+        { id: accountId, label: '账号', value: 'bob' },
+      ],
+    };
+    expect((await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } })).body).toEqual(swappedBody);
+    // 新客户端按级别 1 读取，收到与字段名对应的稳定 ID。
+    expect(
+      (await get(owner, `memo-books/full?memo_book_id=${bookId}&sync_id=${syncId}`, 1)).json().memo_entries[0].body,
+    ).toEqual(swappedBody);
+    // 旧客户端在最前面插入新字段：派生位置被占用时向后探测，既有 ID 不变。
+    const inserted = await push(
+      owner,
+      card(
+        [
+          { label: '提示', value: '新增' },
+          { label: '密码', value: 'new-secret' },
+          { label: '账号', value: 'bob' },
+        ],
+        2,
+        '2026-09-08T01:04:05.678Z',
+      ),
+      0,
+    );
+    expect(inserted.body.outcomes[0], inserted.body.outcomes[0].message).toMatchObject({
+      status: 'accepted',
+      revision: 3,
+    });
+    const insertedBody = {
+      fields: [
+        { id: insertedId, label: '提示', value: '新增' },
+        { id: passwordId, label: '密码', value: 'new-secret' },
+        { id: accountId, label: '账号', value: 'bob' },
+      ],
+    };
+    expect((await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } })).body).toEqual(insertedBody);
+    // 旧客户端重复写回同一内容，派生的稳定 ID 保持不变。
+    const repeated = await push(
+      owner,
+      card(
+        insertedBody.fields.map(({ label, value }) => ({ label, value })),
+        3,
+        '2026-09-08T01:05:06.789Z',
+      ),
+      0,
+    );
+    expect(repeated.body.outcomes[0], repeated.body.outcomes[0].message).toMatchObject({
+      status: 'accepted',
+      revision: 4,
+    });
+    expect((await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } })).body).toEqual(insertedBody);
+    // 同一卡片内重复的字段 ID 在写入校验阶段被拒绝，不覆盖已保存字段。
+    const duplicate = await push(
+      owner,
+      card(
+        [
+          { label: '账号', value: 'bob', id: accountId },
+          { label: '密码', value: 'secret', id: accountId },
+        ],
+        4,
+        '2026-09-08T01:06:07.890Z',
+      ),
+      1,
+    );
+    expect(duplicate.body.outcomes[0]).toMatchObject({ status: 'invalid', code: 'INVALID_MEMO_FIELDS' });
+    expect((await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } })).body).toEqual(insertedBody);
+  } catch (cause) {
+    throw new Error('卡片字段重排身份验证失败', { cause });
+  }
+});

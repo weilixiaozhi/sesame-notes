@@ -123,6 +123,21 @@ describe('账号密码 fields_v1 字段规则', () => {
     ).not.toThrow();
   });
 
+  it('拒绝重复的字段 ID', () => {
+    const duplicate = body([
+      { label: '账号', value: 'alice', id: fieldId },
+      { label: '密码', value: 'secret', id: fieldId },
+    ]);
+    let error: unknown;
+    try {
+      validateMemoFields(duplicate);
+    } catch (caught) {
+      error = caught;
+    }
+    // 重复 ID 会让下次按 ID 合并只剩第一行，必须在写入阶段返回 400 而不是静默接受。
+    expect(error).toMatchObject({ statusCode: 400, code: 'INVALID_MEMO_FIELDS' });
+  });
+
   it.each([
     ['字段名为空白', body([{ label: '  ', value: 'v' }])],
     ['字段数量超限', body(Array.from({ length: 21 }, (_, index) => ({ label: `f${index}`, value: '' })))],

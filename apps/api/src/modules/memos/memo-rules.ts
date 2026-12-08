@@ -111,7 +111,7 @@ const MEMO_FIELD_MAX = 20;
 const MEMO_LABEL_MAX = 64;
 const MEMO_VALUE_MAX = 2048;
 
-/** fields_v1 只保存有名字段的键值对：字段名必须可见，值允许为空串，ID 可选但必须是 UUID。 */
+/** fields_v1 只保存有名字段的键值对：字段名必须可见，值允许为空串，ID 可选但必须是不重复的 UUID。 */
 export function validateMemoFields(value: unknown): Array<Record<string, unknown>> {
   const fail = (): never => {
     throw new ApiError(400, 'INVALID_MEMO_FIELDS', '账号密码字段无效');
@@ -120,12 +120,18 @@ export function validateMemoFields(value: unknown): Array<Record<string, unknown
   const fields = value.fields;
   if (!Array.isArray(fields) || fields.length > MEMO_FIELD_MAX) return fail();
   const checked: Array<Record<string, unknown>> = [];
+  // 字段 ID 是同步合并的身份键：同一卡片内重复会让两行在下次合并时互相覆盖，写入校验直接拒绝。
+  const fieldIds = new Set<string>();
   for (const field of fields) {
     if (!isObject(field) || Object.keys(field).some((key) => key !== 'label' && key !== 'value' && key !== 'id'))
       return fail();
     const { label, value: text, id } = field;
     if (typeof label !== 'string' || typeof text !== 'string') return fail();
-    if (id !== undefined && (typeof id !== 'string' || !new RegExp(ANY_UUID_PATTERN).test(id))) return fail();
+    if (id !== undefined) {
+      if (typeof id !== 'string' || !new RegExp(ANY_UUID_PATTERN).test(id)) return fail();
+      if (fieldIds.has(id)) return fail();
+      fieldIds.add(id);
+    }
     if (!label.isWellFormed() || !text.isWellFormed()) return fail();
     if (!hasVisibleText(label) || label.length > MEMO_LABEL_MAX || text.length > MEMO_VALUE_MAX) return fail();
     checked.push(field);

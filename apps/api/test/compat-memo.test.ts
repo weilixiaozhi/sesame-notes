@@ -305,6 +305,126 @@ describe('fields_v1 字段合并', () => {
     ]);
   });
 
+  it('级别 0 客户端交换字段顺序后 ID 跟随字段名，未来字段留在原字段', () => {
+    const stored = credentials([
+      { id: existingFieldId, label: '账号', value: 'alice', future_note: '账号未来字段' },
+      { id: derivedFieldId(1), label: '密码', value: 'secret', future_note: '密码未来字段' },
+    ]);
+    // 旧客户端拖动排序时不携带字段 ID，只能按字段名识别同一字段。
+    const incoming = credentials([
+      { label: '密码', value: 'new-secret' },
+      { label: '账号', value: 'bob' },
+    ]);
+    const merged = mergeMemoBody(stored, incoming, 0, entryId) as { fields: unknown[] };
+    expect(merged.fields).toEqual([
+      { id: derivedFieldId(1), label: '密码', value: 'new-secret', future_note: '密码未来字段' },
+      { id: existingFieldId, label: '账号', value: 'bob', future_note: '账号未来字段' },
+    ]);
+    // 同一存储状态重复合并得到相同结果。
+    expect(mergeMemoBody(stored, incoming, 0, entryId)).toEqual(merged);
+  });
+
+  it('重复字段名退回位置匹配，每条云端字段最多被消费一次', () => {
+    const stored = credentials([
+      { id: existingFieldId, label: '账号', value: 'first', future_note: '一' },
+      { id: derivedFieldId(1), label: '账号', value: 'second', future_note: '二' },
+    ]);
+    const incoming = credentials([
+      { label: '账号', value: 'first-edited' },
+      { label: '账号', value: 'second-edited' },
+    ]);
+    expect(mergeMemoBody(stored, incoming, 0, entryId)).toEqual({
+      fields: [
+        { id: existingFieldId, label: '账号', value: 'first-edited', future_note: '一' },
+        { id: derivedFieldId(1), label: '账号', value: 'second-edited', future_note: '二' },
+      ],
+    });
+  });
+
+  it('旧客户端在中间插入新字段时，被占用的派生位置向后探测', () => {
+    // 历史字段没有持久化 ID，投影按位置派生 derive(0) 与 derive(1)。
+    const stored = credentials([
+      { label: '账号', value: 'alice' },
+      { label: '密码', value: 'secret' },
+    ]);
+    const incoming = credentials([
+      { label: '提示', value: '新增' },
+      { label: '账号', value: 'alice' },
+      { label: '密码', value: 'secret' },
+    ]);
+    const merged = mergeMemoBody(stored, incoming, 0, entryId) as { fields: Array<Record<string, unknown>> };
+    expect(merged.fields.map((field) => field.id)).toEqual([derivedFieldId(2), derivedFieldId(0), derivedFieldId(1)]);
+    expect(new Set(merged.fields.map((field) => field.id)).size).toBe(3);
+    expect(() => validateMemoFields(merged)).not.toThrow();
+    // 写回后再次用同一旧客户端载荷合并，派生 ID 不再变化。
+    expect(mergeMemoBody(credentials(merged.fields), incoming, 0, entryId)).toEqual(merged);
+  });
+
+  it('投影与合并共用派生规则：旧字段补出 ID 后客户端重排仍按 ID 匹配', () => {
+    const stored = credentials([
+      { label: '账号', value: 'alice', future_note: '云端未来字段' },
+      { label: '密码', value: 'secret' },
+    ]);
+    const projected = projectCredentialsPayload({ id: entryId, body: stored }, 1) as { body: { fields: unknown[] } };
+    expect(projected.body.fields).toEqual([
+      { label: '账号', value: 'alice', id: derivedFieldId(0) },
+      { label: '密码', value: 'secret', id: derivedFieldId(1) },
+    ]);
+    // 投影结果写回后再读一次，补出的 ID 与原值一致。
+    expect(projectCredentialsPayload({ id: entryId, body: projected.body }, 1)).toEqual(projected);
+    // 新客户端按 ID 重排：字段身份仍跟随各自的值，未来字段留在原字段。
+    expect(
+      mergeMemoBody(
+        stored,
+        credentials([
+          { id: derivedFieldId(1), label: '密码', value: 'new-secret' },
+          { id: derivedFieldId(0), label: '账号', value: 'bob' },
+        ]),
+        1,
+        entryId,
+      ),
+    ).toEqual({
+      fields: [
+        { id: derivedFieldId(1), label: '密码', value: 'new-secret' },
+        { id: derivedFieldId(0), label: '账号', value: 'bob', future_note: '云端未来字段' },
+      ],
+    });
+  });
+
+  it('重复字段 ID 的输入被拒绝；历史重复 ID 合并后仍唯一', () => {
+    expect(() =>
+      validateMemoFields(
+        credentials([
+          { label: '账号', value: 'alice', id: existingFieldId },
+          { label: '密码', value: 'secret', id: existingFieldId },
+        ]),
+      ),
+    ).toThrow('账号密码字段无效');
+    // 历史存储可能已存在重复 ID：投影与旧客户端合并都为每行给出唯一 ID。
+    const stored = credentials([
+      { id: existingFieldId, label: '账号', value: 'alice' },
+      { id: existingFieldId, label: '密码', value: 'secret' },
+    ]);
+    const projected = projectCredentialsPayload({ id: entryId, body: stored }, 1) as {
+      body: { fields: Array<{ id: string }> };
+    };
+    expect(projected.body.fields.map((field) => field.id)).toEqual([existingFieldId, derivedFieldId(1)]);
+    const merged = mergeMemoBody(
+      stored,
+      credentials([
+        { label: '密码', value: 'new-secret' },
+        { label: '账号', value: 'bob' },
+      ]),
+      0,
+      entryId,
+    ) as { fields: Array<Record<string, unknown>> };
+    expect(merged.fields).toEqual([
+      { id: derivedFieldId(1), label: '密码', value: 'new-secret' },
+      { id: existingFieldId, label: '账号', value: 'bob' },
+    ]);
+    expect(new Set(merged.fields.map((field) => field.id)).size).toBe(2);
+  });
+
   it('没有云端正文的普通笔记直接采用客户端正文', () => {
     const incoming = { ops: [{ insert: '正文\n', attributes: { italic: true } }] };
     expect(mergeMemoBody(null, incoming, 0, entryId)).toBe(incoming);
