@@ -6,9 +6,10 @@ export type FieldLevels = Readonly<Record<string, number>>;
 /**
  * 按字段引入级别合并标量字段。
  *
- * 客户端不理解的字段（引入级别高于客户端级别）在本次未携带时保留云端值；
- * 其余字段完全采用 incoming 的当前语义，即缺失等同于清空。未在 fieldLevels 声明的键
- * 无从判断引入级别，保留 stored 中的值，避免旧客户端写入时把未知字段当成可删除字段。
+ * 已登记字段若引入级别高于客户端级别且本次未携带，保留云端值；其余已登记字段直接采用
+ * incoming——本次缺失时结果为 undefined，写入层（Prisma）跳过未定义列并保留数据库原值，
+ * 只有显式 null 才表示清空。未在 fieldLevels 声明的键无从判断引入级别：incoming 携带时
+ * 覆盖云端值，未携带时保留云端值，不能把未知内容当成可删除字段。
  */
 export function mergeScalarFields<TStored extends Record<string, unknown>, TIncoming extends Record<string, unknown>>(
   stored: TStored,

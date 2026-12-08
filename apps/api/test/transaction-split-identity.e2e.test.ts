@@ -359,4 +359,101 @@ describe('交易分摊稳定标识', () => {
     expect(legacy.json().outcomes[0].status).toBe('conflict');
     expect(legacy.json().outcomes[0].current_entity.splits[0]).not.toHaveProperty('id');
   });
+
+  it('改成员并为原成员新增行时两条分摊都落库，合计保持', async () => {
+    const fixture = await createFixture();
+    const transactionId = randomUUID();
+    const ownerSplitId = randomUUID();
+    const created = await api('POST', `/ledgers/${fixture.ledgerId}/transactions`, {
+      session: fixture,
+      level: 1,
+      payload: {
+        id: transactionId,
+        tx_type: 'expense',
+        amount: '100',
+        happened_at: '2026-09-01T00:00:00.000Z',
+        currency_code: 'CNY',
+        native_amount: '100',
+        aa_mode: '2',
+        splits: [
+          { id: ownerSplitId, member_id: fixture.ownerMemberId, amount: '60' },
+          { id: randomUUID(), member_id: fixture.placeholderMemberId, amount: '40' },
+        ],
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+
+    // 原成员行改挂到另一成员，同时为原成员新增一行；两条 incoming 合计仍为交易折算金额。
+    const newOwnerSplitId = randomUUID();
+    const push = await api('POST', '/sync/push', {
+      session: fixture,
+      level: 1,
+      payload: transactionChange(
+        fixture,
+        transactionId,
+        transactionPayload([
+          { id: ownerSplitId, member_id: fixture.placeholderMemberId, amount: '40' },
+          { id: newOwnerSplitId, member_id: fixture.ownerMemberId, amount: '60' },
+        ]),
+        1,
+      ),
+    });
+    expect(push.statusCode, push.body).toBe(200);
+    expect(push.json().outcomes[0]).toMatchObject({ status: 'accepted', revision: 2 });
+
+    const splits = await storedSplits(transactionId);
+    expect(splits).toHaveLength(2);
+    expect(Object.fromEntries(splits.map((split) => [split.memberId, split.amount.toString()]))).toEqual({
+      [fixture.ownerMemberId]: '60',
+      [fixture.placeholderMemberId]: '40',
+    });
+    expect(splits.reduce((total, split) => total + Number(split.amount), 0)).toBe(100);
+    // 改成员的已保存行保留稳定 id，原成员的新行采用客户端 id，两行身份不重复。
+    expect(Object.fromEntries(splits.map((split) => [split.memberId, split.id]))).toEqual({
+      [fixture.ownerMemberId]: newOwnerSplitId,
+      [fixture.placeholderMemberId]: ownerSplitId,
+    });
+  });
+
+  it('会破坏分摊合计的载荷被 4xx 拒绝，不写入任何分摊', async () => {
+    const fixture = await createFixture();
+    const transactionId = randomUUID();
+    const ownerSplitId = randomUUID();
+    const created = await api('POST', `/ledgers/${fixture.ledgerId}/transactions`, {
+      session: fixture,
+      level: 1,
+      payload: {
+        id: transactionId,
+        tx_type: 'expense',
+        amount: '100',
+        happened_at: '2026-09-01T00:00:00.000Z',
+        currency_code: 'CNY',
+        native_amount: '100',
+        aa_mode: '2',
+        splits: [
+          { id: ownerSplitId, member_id: fixture.ownerMemberId, amount: '60' },
+          { id: randomUUID(), member_id: fixture.placeholderMemberId, amount: '40' },
+        ],
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+
+    // 只提交其中一行会让合计变成 60；完整状态校验必须在写入前拒绝整条更新，不能进入分摊替换。
+    const patch = await api('PATCH', `/ledgers/${fixture.ledgerId}/transactions/${transactionId}`, {
+      session: fixture,
+      level: 1,
+      payload: {
+        base_revision: 1,
+        splits: [{ id: ownerSplitId, member_id: fixture.ownerMemberId, amount: '60' }],
+      },
+    });
+    expect(patch.statusCode, patch.body).toBe(400);
+    expect(patch.json()).toMatchObject({ code: 'AA_SPLIT_TOTAL_MISMATCH' });
+
+    const stored = await prisma.transaction.findUniqueOrThrow({ where: { id: transactionId } });
+    expect(stored.revision).toBe(1);
+    const splits = await storedSplits(transactionId);
+    expect(splits).toHaveLength(2);
+    expect(splits.reduce((total, split) => total + Number(split.amount), 0)).toBe(100);
+  });
 });

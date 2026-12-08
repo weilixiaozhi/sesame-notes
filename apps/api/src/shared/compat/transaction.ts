@@ -63,8 +63,8 @@ export type MergedTransactionSplit = {
 /**
  * 把交易载荷投影到客户端能力级别。
  *
- * 分摊的 id 自当前级别起可见；级别不足时从每行移除。未来登记的分摊字段按同一注册表投影，
- * 未登记的键无法判断引入级别，原样保留。
+ * 分摊只输出注册表中当前级别可见的字段，未登记的字段不下发给任何客户端；
+ * 未来新增字段先登记引入级别后才会进入投影。
  */
 export function projectTransactionPayload(payload: unknown, level: number): unknown {
   if (!isRecord(payload) || !Array.isArray(payload.splits)) return payload;
@@ -76,8 +76,10 @@ export function projectTransactionPayload(payload: unknown, level: number): unkn
  *
  * 当前级别优先按稳定 id 匹配；id 缺失或未命中时按成员唯一键回退，避免旧历史事件缺少
  * 分摊 id 时把同一成员的分摊当成新行、产生一次身份漂移。旧客户端按成员唯一键匹配。
- * 合并结果即写入内容：客户端未提交的已保存分摊删除，没有匹配的新项生成服务端 id。
- * 已匹配的保存行保留自身 id，已保存行的未来字段在客户端级别不足且本次未携带时保留。
+ * 一条已保存行最多被一条 incoming 使用：id 匹配消费后，成员回退不再命中它，该 incoming
+ * 按新行处理（客户端 id 可用时采用，否则服务端生成）。合并结果即写入内容：客户端未提交的
+ * 已保存分摊删除，合并结果中的 id 唯一。已匹配的保存行保留自身 id，已保存行的未来字段在
+ * 客户端级别不足且本次未携带时保留。
  */
 export function mergeTransactionSplits(
   storedSplits: readonly StoredTransactionSplit[],
@@ -86,14 +88,25 @@ export function mergeTransactionSplits(
 ): MergedTransactionSplit[] {
   const byId = new Map(storedSplits.map((split) => [split.id, split]));
   const byMember = new Map(storedSplits.map((split) => [split.member_id, split]));
-  const used = new Set<string>();
+  // 已保存行的消费标记：id 匹配与成员回退共用，保证每行最多进入一条合并结果。
+  const consumed = new Set<string>();
+  // 合并结果已占用的 id：已保存行沿用原 id，新行不得复用相同 id 造成重复主键。
+  const usedIds = new Set<string>(byId.keys());
   return incomingSplits.map((incoming) => {
-    const idMatch =
-      supports(level, SPLIT_ID_LEVEL) && typeof incoming.id === 'string' ? byId.get(incoming.id) : undefined;
-    const memberMatch = byMember.get(incoming.member_id);
-    const stored = idMatch !== undefined && !used.has(idMatch.id) ? idMatch : memberMatch;
-    if (stored !== undefined) used.add(stored.id);
-    return mergeSplit(stored, incoming, level);
+    const idCandidate =
+      supports(level, SPLIT_ID_LEVEL) && typeof incoming.id === 'string'
+        ? byId.get(incoming.id.toLowerCase())
+        : undefined;
+    const idMatch = idCandidate !== undefined && !consumed.has(idCandidate.id) ? idCandidate : undefined;
+    const memberCandidate = byMember.get(incoming.member_id);
+    // 成员回退只对未被消费的行生效；目标行已消费时按新行处理，不能把同一已保存行交给两条 incoming。
+    const memberMatch =
+      memberCandidate !== undefined && !consumed.has(memberCandidate.id) ? memberCandidate : undefined;
+    const stored = idMatch ?? memberMatch;
+    if (stored !== undefined) consumed.add(stored.id);
+    const merged = mergeSplit(stored, incoming, level, usedIds);
+    usedIds.add(merged.id);
+    return merged;
   });
 }
 
@@ -113,38 +126,43 @@ export function mergeTransactionFields(
   return mergeScalarFields(storedFields, incoming, TRANSACTION_FIELD_LEVELS, level);
 }
 
-/** 单条分摊合并：当前字段取本次提交值，未来字段按客户端级别保留云端值。 */
+/** 单条分摊合并：当前字段取本次提交值，未来字段按客户端级别保留云端值，id 由匹配结果决定。 */
 function mergeSplit(
   stored: StoredTransactionSplit | undefined,
   incoming: IncomingTransactionSplit,
   level: number,
+  usedIds: ReadonlySet<string>,
 ): MergedTransactionSplit {
   const merged = mergeScalarFields(stored ?? {}, incoming, SPLIT_FIELD_LEVELS, level);
   return {
     ...merged,
-    id: splitIdFor(stored, incoming, level),
+    id: splitIdFor(stored, incoming, level, usedIds),
     member_id: incoming.member_id,
     amount: incoming.amount,
   };
 }
 
-/** 稳定 id 由匹配结果决定：已保存行沿用自身 id；新行接受当前级别客户端生成的 v4，否则服务端生成。 */
+/**
+ * 稳定 id 由匹配结果决定：已保存行沿用自身 id；新行采用当前级别客户端生成且未被占用的 id，
+ * 否则服务端生成，保证合并结果 id 唯一。
+ */
 function splitIdFor(
   stored: StoredTransactionSplit | undefined,
   incoming: IncomingTransactionSplit,
   level: number,
+  usedIds: ReadonlySet<string>,
 ): string {
   if (stored) return stored.id;
   const clientId = supports(level, SPLIT_ID_LEVEL) ? incoming.id : null;
-  return typeof clientId === 'string' ? clientId.toLowerCase() : randomUUID();
+  return typeof clientId === 'string' && !usedIds.has(clientId.toLowerCase()) ? clientId.toLowerCase() : randomUUID();
 }
 
-/** 单条分摊投影：移除客户端级别不足以理解的已登记字段。 */
+/** 单条分摊投影：只输出客户端级别可见的已登记字段，未登记的字段不下发。 */
 function projectSplit(split: unknown, level: number): unknown {
   if (!isRecord(split)) return split;
-  const projected: Record<string, unknown> = { ...split };
+  const projected: Record<string, unknown> = {};
   for (const [field, introducedAt] of Object.entries(SPLIT_FIELD_LEVELS)) {
-    if (!supports(level, introducedAt)) delete projected[field];
+    if (supports(level, introducedAt) && split[field] !== undefined) projected[field] = split[field];
   }
   return projected;
 }

@@ -10,7 +10,7 @@ describe('按能力级别合并标量字段', () => {
     expect(merged).toEqual({ title: '新标题', body: '新正文', future_flag: true });
   });
 
-  it('当前字段在 incoming 缺失时按当前语义清空', () => {
+  it('当前字段在 incoming 缺失时结果为 undefined（写入层跳过，不覆盖云端值）', () => {
     const stored = { title: '旧标题', note: '旧备注' };
     const incoming = { title: '新标题' };
     const merged = mergeScalarFields(stored, incoming, { title: 1, note: 1 }, 1);

@@ -56,6 +56,18 @@ describe('交易载荷按能力级别投影分摊标识', () => {
     expect(projected).not.toBe(payload);
     expect(payload.splits[0]!.id).toBe(splitA);
   });
+
+  it('只下发已登记的分摊字段，未登记的未来字段被投影掉', () => {
+    const future = {
+      splits: [{ id: splitA, member_id: memberOne, amount: '1', future_note: '未来字段' }],
+    };
+    expect(projectTransactionPayload(future, CURRENT_CLIENT_LEVEL)).toEqual({
+      splits: [{ id: splitA, member_id: memberOne, amount: '1' }],
+    });
+    expect(projectTransactionPayload(future, 0)).toEqual({
+      splits: [{ member_id: memberOne, amount: '1' }],
+    });
+  });
 });
 
 describe('交易分摊合并', () => {
@@ -92,6 +104,66 @@ describe('交易分摊合并', () => {
   it('新客户端缺少已保存分摊 id 时按成员回退，保留存储 id 与未来字段', () => {
     const merged = mergeTransactionSplits(storedSplits(), [{ id: clientSplit, member_id: memberOne, amount: '1' }], 1);
     expect(merged).toEqual([{ id: splitA, member_id: memberOne, amount: '1', future_note: '云端未来字段' }]);
+  });
+
+  it('改成员并为原成员新增行时每条 incoming 各占一行，不复用已消费的已保存行', () => {
+    const merged = mergeTransactionSplits(
+      storedSplits(),
+      [
+        { id: splitA, member_id: memberTwo, amount: '4' },
+        { id: clientSplit, member_id: memberOne, amount: '6' },
+      ],
+      1,
+    );
+    expect(merged).toEqual([
+      { id: splitA, member_id: memberTwo, amount: '4', future_note: '云端未来字段' },
+      { id: clientSplit, member_id: memberOne, amount: '6' },
+    ]);
+    expect(new Set(merged.map((split) => split.id)).size).toBe(2);
+  });
+
+  it('成员回退不得复用已被 id 匹配消费的已保存行', () => {
+    const merged = mergeTransactionSplits(
+      storedSplits(),
+      [
+        { id: splitA, member_id: memberThree, amount: '1' },
+        { member_id: memberOne, amount: '2' },
+      ],
+      1,
+    );
+    expect(merged[0]).toMatchObject({ id: splitA, member_id: memberThree, amount: '1' });
+    expect(merged[1]).toMatchObject({ member_id: memberOne, amount: '2' });
+    expect(merged[1]!.id).toMatch(V4_UUID);
+    expect(merged[1]!.id).not.toBe(splitA);
+  });
+
+  it('合并结果 id 唯一：同一客户端 id 只被一行采用', () => {
+    const merged = mergeTransactionSplits(
+      [],
+      [
+        { id: clientSplit, member_id: memberOne, amount: '1' },
+        { id: clientSplit, member_id: memberTwo, amount: '2' },
+      ],
+      1,
+    );
+    expect(merged[0]!.id).toBe(clientSplit);
+    expect(merged[1]!.id).toMatch(V4_UUID);
+    expect(new Set(merged.map((split) => split.id)).size).toBe(2);
+  });
+
+  it('客户端 id 命中已被消费的已保存行时按新行处理，不复用该 id', () => {
+    const merged = mergeTransactionSplits(
+      storedSplits(),
+      [
+        { id: splitA, member_id: memberThree, amount: '1' },
+        { id: splitA, member_id: memberOne, amount: '2' },
+      ],
+      1,
+    );
+    expect(merged[0]).toMatchObject({ id: splitA, member_id: memberThree, amount: '1' });
+    expect(merged[1]).toMatchObject({ member_id: memberOne, amount: '2' });
+    expect(merged[1]!.id).toMatch(V4_UUID);
+    expect(merged[1]!.id).not.toBe(splitA);
   });
 
   it('旧客户端按成员匹配：沿用存储 id、未提交成员删除、无 id 新项生成服务端 id', () => {
@@ -134,7 +206,7 @@ describe('交易标量字段合并', () => {
     expect(merged).not.toHaveProperty('deletedAt');
   });
 
-  it('当前字段在提交中缺失时按当前语义清空', () => {
+  it('当前字段在提交中缺失时结果为 undefined（写入层跳过，不覆盖云端值）', () => {
     const merged = mergeTransactionFields(stored, { txType: 'expense', amount: '20' }, 1);
     expect(merged).toHaveProperty('note', undefined);
     expect(merged).toHaveProperty('categoryId', undefined);
