@@ -22,6 +22,7 @@ BEGIN
   IF keys IS NULL OR NOT p ?& keys THEN RETURN FALSE; END IF;
   -- 官方来源是可选识别信息，完整校验其字段和取值，不建立目录外键。
   IF kind IN ('fitness_template','fitness_plan') THEN
+    keys := keys || ARRAY['catalog_origin'];
     IF p ? 'catalog_origin' THEN
       e := p->'catalog_origin';
       IF jsonb_typeof(e) IS DISTINCT FROM 'object'
@@ -34,6 +35,7 @@ BEGIN
         OR (e->>'revision')::numeric > 2147483647 THEN RETURN FALSE; END IF;
     END IF;
   END IF;
+  IF kind = 'fitness_preferences' THEN keys := keys || ARRAY['exercise_rest_settings','default_warmup_rest_seconds']; END IF;
   IF jsonb_typeof(p) IS DISTINCT FROM 'object' OR jsonb_typeof(p->'created_at') IS DISTINCT FROM 'string'
     OR jsonb_typeof(p->'updated_at') IS DISTINCT FROM 'string'
     OR (p->>'updated_at')::timestamptz < (p->>'created_at')::timestamptz THEN RETURN FALSE; END IF;
