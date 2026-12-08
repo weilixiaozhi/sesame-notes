@@ -2,7 +2,8 @@ import { preparePrivateBookWrite, privateBookConflictOutcome } from '../private-
 import { Prisma, type MemoBook, type MemoEntry } from '@prisma/client';
 import { ApiError } from '../../shared/errors.js';
 import { CURRENT_CLIENT_LEVEL } from '../../shared/compat/client-level.js';
-import { mergeMemoBody } from '../../shared/compat/memo.js';
+import { supports } from '../../shared/compat/levels.js';
+import { MEMO_NORMAL_ORDER_KEY_LEVEL, mergeMemoBody } from '../../shared/compat/memo.js';
 import { mergeScalarFields, type FieldLevels } from '../../shared/compat/merge.js';
 import { identifySyncMutation, hasSyncRevisionConflict } from '../../shared/sync-mutation.js';
 import type { SyncTransaction } from '../../shared/sync-transaction.js';
@@ -159,7 +160,13 @@ export async function applyMemoChange(
   }
 }
 
-/** 备忘录标量字段的引入级别；未来字段登记到这里，旧客户端缺失时保留云端值。 */
+/**
+ * 备忘录标量字段的引入级别；未来字段登记到这里，旧客户端缺失时保留云端值。
+ *
+ * 顺序键登记为级别 0：账号密码卡片从首个协议版本起就按顺序键排序，旧客户端拖动卡片
+ * 必须继续生效。普通笔记的顺序键是级别 2 才引入的独立能力，按本类型在合并函数里单独
+ * 处理，不能把整张表的 order_key 统一提升到级别 2。
+ */
 const MEMO_ENTRY_FIELD_LEVELS: FieldLevels = { title: 0, body_format: 0, body: 0, order_key: 0 };
 
 /** 可合并并写入数据库的备忘录字段；正文在标量合并后单独做领域合并。 */
@@ -175,6 +182,10 @@ type MemoEntryWrite = {
  *
  * 标量字段按引入级别合并；正文按字符级差异或字段 ID 合并，旧客户端整篇覆盖也会保留
  * 云端更高级别的内容。缺少云端记录时客户端内容就是唯一来源，不创建副本。
+ *
+ * 普通笔记的顺序键在旧客户端上不可见：其载荷里的 order_key 只是协议必填的 null 占位，
+ * 合并时保留云端已有顺序（含 NULL），避免旧客户端编辑标题或正文时清空手动排序；
+ * 达到引入级别的客户端按提交的显式值写入，也允许显式置空。
  */
 function mergeMemoEntry(
   existing: MemoEntry | null,
@@ -200,5 +211,7 @@ function mergeMemoEntry(
     MEMO_ENTRY_FIELD_LEVELS,
     level,
   );
+  if (payload.book_type === 'normal' && !supports(level, MEMO_NORMAL_ORDER_KEY_LEVEL))
+    scalars.order_key = existing?.orderKey?.toString() ?? null;
   return { ...scalars, body: mergeMemoBody(existing?.body ?? null, scalars.body, level, entryId) };
 }

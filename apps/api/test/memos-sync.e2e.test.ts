@@ -490,6 +490,141 @@ it('卡片排序遵守版本校验，保留正文和创建时间并同步第二�
   }
 });
 
+it('普通笔记顺序键按能力级别读写，旧客户端编辑不覆盖云端顺序', async () => {
+  try {
+    const owner = await register();
+    const bookId = randomUUID();
+    const created = await push(
+      owner,
+      change(bookId, { payload: { name: '顺序笔记', type: 'normal', created_at: time, updated_at: time } }),
+      2,
+    );
+    expect(created.status).toBe(200);
+    const syncId = created.body.outcomes[0].sync_id;
+    const entryId = randomUUID();
+    // 普通笔记顺序键数值越大越靠上；旧客户端载荷里的 order_key 只是必填的 null 占位。
+    const note = (payload: Record<string, unknown>, baseRevision: number, updatedAt = time) =>
+      change(bookId, {
+        entity_type: 'memo_entry',
+        entity_id: entryId,
+        sync_id: syncId,
+        base_revision: baseRevision,
+        updated_at: updatedAt,
+        payload: {
+          book_type: 'normal',
+          title: '顺序笔记',
+          body_format: 'delta_v1',
+          body: { ops: [{ insert: '内容\n' }] },
+          order_key: null,
+          created_at: time,
+          updated_at: updatedAt,
+          ...payload,
+        },
+      });
+    const fullEntry = async (level: number) => {
+      const full = await get(owner, `memo-books/full?memo_book_id=${bookId}&sync_id=${syncId}`, level);
+      expect(full.statusCode, full.body).toBe(200);
+      return full.json().memo_entries[0] as Record<string, unknown>;
+    };
+    const listedEntry = async (level: number) => {
+      const listed = await app.inject({
+        method: 'GET',
+        url: `/api/v1/memo-books/${bookId}/entries`,
+        headers: { authorization: `Bearer ${owner.access_token}`, 'x-sesame-client-level': String(level) },
+      });
+      expect(listed.statusCode, listed.body).toBe(200);
+      return listed.json().items[0] as Record<string, unknown>;
+    };
+
+    const first = await push(owner, note({ order_key: '9007199254740993' }, 0), 2);
+    expect(first.body.outcomes[0], first.body.outcomes[0].message).toMatchObject({ status: 'accepted', revision: 1 });
+    expect((await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } })).orderKey).toBe(9007199254740993n);
+    // 级别 2 的完整快照与在线读取保留真实顺序；级别 0/1 投影为 null 且保留必填键。
+    expect((await fullEntry(2)).order_key).toBe('9007199254740993');
+    expect((await listedEntry(2)).order_key).toBe('9007199254740993');
+    for (const level of [0, 1]) {
+      const full = await fullEntry(level);
+      expect(full.order_key).toBeNull();
+      expect(Object.hasOwn(full, 'order_key')).toBe(true);
+      const listed = await listedEntry(level);
+      expect(listed.order_key).toBeNull();
+      expect(Object.hasOwn(listed, 'order_key')).toBe(true);
+    }
+
+    // 旧客户端编辑标题：显式 null 不能清空云端顺序。
+    const legacyEdit = await push(owner, note({ title: '旧端改名' }, 1, '2026-09-08T01:03:04.567Z'), 0);
+    expect(legacyEdit.body.outcomes[0], legacyEdit.body.outcomes[0].message).toMatchObject({
+      status: 'accepted',
+      revision: 2,
+    });
+    expect((await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } })).orderKey).toBe(9007199254740993n);
+    // 旧客户端即使提交非空顺序键也不生效，仍保留云端值。
+    const legacyKey = await push(owner, note({ order_key: '1' }, 2, '2026-09-08T01:04:05.678Z'), 1);
+    expect(legacyKey.body.outcomes[0], legacyKey.body.outcomes[0].message).toMatchObject({
+      status: 'accepted',
+      revision: 3,
+    });
+    expect((await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } })).orderKey).toBe(9007199254740993n);
+    // 拉取事件同样按读取级别投影：旧客户端拿到的历史与最新事件顺序键都是 null。
+    const pulledLegacy = await get(owner, 'pull?since=0&limit=1000', 0);
+    expect(pulledLegacy.statusCode, pulledLegacy.body).toBe(200);
+    const legacyEvents = pulledLegacy
+      .json<{ changes: Array<{ entity_id: string; payload: Record<string, unknown> }> }>()
+      .changes.filter((event) => event.entity_id === entryId);
+    expect(legacyEvents).not.toHaveLength(0);
+    for (const event of legacyEvents) {
+      expect(event.payload.order_key).toBeNull();
+      expect(Object.hasOwn(event.payload, 'order_key')).toBe(true);
+    }
+
+    // 新客户端按显式值更新顺序键，级别 2 的拉取事件携带真实值。
+    const reordered = await push(owner, note({ order_key: '7' }, 3, '2026-09-08T01:05:06.789Z'), 2);
+    expect(reordered.body.outcomes[0], reordered.body.outcomes[0].message).toMatchObject({
+      status: 'accepted',
+      revision: 4,
+    });
+    expect((await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } })).orderKey).toBe(7n);
+    const pulledModern = await get(owner, 'pull?since=0&limit=1000', 2);
+    expect(pulledModern.statusCode, pulledModern.body).toBe(200);
+    const modernEvents = pulledModern
+      .json<{ changes: Array<{ entity_id: string; payload: Record<string, unknown> }> }>()
+      .changes.filter((event) => event.entity_id === entryId);
+    expect(modernEvents.at(-1)!.payload.order_key).toBe('7');
+
+    // 冲突快照按请求级别投影：旧客户端拿 null，新客户端拿真实云端顺序。
+    const stale = note({ order_key: '42' }, 3, '2026-09-08T01:06:07.890Z');
+    const staleLegacy = await push(owner, { ...stale, mutation_id: randomUUID() }, 0);
+    expect(staleLegacy.body.outcomes[0], staleLegacy.body.outcomes[0].message).toMatchObject({
+      status: 'conflict',
+      current_revision: 4,
+      current_entity: { order_key: null },
+    });
+    const staleModern = await push(owner, { ...stale, mutation_id: randomUUID() }, 2);
+    expect(staleModern.body.outcomes[0], staleModern.body.outcomes[0].message).toMatchObject({
+      status: 'conflict',
+      current_revision: 4,
+      current_entity: { order_key: '7' },
+    });
+
+    // 新客户端允许显式清空顺序键：普通笔记顺序键可为空。
+    const cleared = await push(owner, note({ order_key: null }, 4, '2026-09-08T01:07:08.901Z'), 2);
+    expect(cleared.body.outcomes[0], cleared.body.outcomes[0].message).toMatchObject({
+      status: 'accepted',
+      revision: 5,
+    });
+    expect((await prisma.memoEntry.findUniqueOrThrow({ where: { id: entryId } })).orderKey).toBeNull();
+    // 数据库形状约束仍拒绝负顺序值。
+    await expect(
+      prisma.$executeRaw`UPDATE memo_entries SET order_key = -1 WHERE id = ${entryId}::uuid`,
+    ).rejects.toMatchObject({
+      code: 'P2010',
+      meta: { code: '23514', message: expect.stringContaining('memo_entries_shape_check') },
+    });
+  } catch (cause) {
+    throw new Error('普通笔记顺序键兼容验证失败', { cause });
+  }
+});
+
 it('旧客户端整篇覆盖同一笔记时按字符差异保留新属性，不产生副本', async () => {
   try {
     const owner = await register();

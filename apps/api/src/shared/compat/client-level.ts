@@ -1,7 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
-/** 当前服务端能识别的最高客户端能力级别；未来版本递增，旧客户端始终是 0。 */
-export const CURRENT_CLIENT_LEVEL = 1;
+/**
+ * 当前服务端能识别的最高客户端能力级别；未来版本递增，旧客户端始终是 0。
+ *
+ * 级别 2 引入普通笔记的手动顺序键：旧客户端读取时投影为空、写入时保留云端顺序。
+ */
+export const CURRENT_CLIENT_LEVEL = 2;
 
 const CLIENT_LEVEL_HEADER = 'x-sesame-client-level';
 

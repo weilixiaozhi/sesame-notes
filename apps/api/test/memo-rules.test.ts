@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { validateMemoDelta, validateMemoFields } from '../src/modules/memos/testing.js';
+import { validateMemoDelta, validateMemoEntry, validateMemoFields } from '../src/modules/memos/testing.js';
 
 const vectors = JSON.parse(
   readFileSync(new URL('../../../test/fixtures/memo_delta_vectors.json', import.meta.url), 'utf8'),
@@ -90,6 +90,48 @@ describe('备忘录正文图片引用', () => {
     ],
   ])('拒绝%s', (_name, value) => {
     expect(() => validateMemoDelta(value)).toThrow('备忘录正文格式无效');
+  });
+});
+
+describe('备忘录条目顺序键边界', () => {
+  const timestamp = '2026-01-01T00:00:00.000Z';
+  const note = (order_key: unknown) => ({
+    book_type: 'normal',
+    title: '标题',
+    body_format: 'delta_v1',
+    body: { ops: [{ insert: '正文\n' }] },
+    order_key,
+    created_at: timestamp,
+    updated_at: timestamp,
+  });
+  const card = (order_key: unknown) => ({
+    book_type: 'credentials',
+    title: '卡片',
+    body_format: 'fields_v1',
+    body: { fields: [{ label: '账号', value: 'alice' }] },
+    order_key,
+    created_at: timestamp,
+    updated_at: timestamp,
+  });
+
+  it('普通笔记接受空顺序键与非负 int64 顺序键', () => {
+    for (const orderKey of [null, '0', '1', '9007199254740993', '9223372036854775807'])
+      expect(() => validateMemoEntry(note(orderKey))).not.toThrow();
+  });
+
+  it('普通笔记拒绝超出 int64 上限的顺序键', () => {
+    expect(() => validateMemoEntry(note('9223372036854775808'))).toThrow('笔记字段无效');
+  });
+
+  it.each(['-1', '01', '1.5', ' 1', ''])('普通笔记拒绝非法顺序键 %s', (orderKey) => {
+    // 非法格式先由载荷 schema 拒绝，错误码与字段无效一致。
+    expect(() => validateMemoEntry(note(orderKey))).toThrow('备忘录字段无效');
+  });
+
+  it('账号卡片仍要求顺序键非空且不超过 int64 上限', () => {
+    expect(() => validateMemoEntry(card('9223372036854775807'))).not.toThrow();
+    expect(() => validateMemoEntry(card(null))).toThrow('账号卡片字段无效');
+    expect(() => validateMemoEntry(card('9223372036854775808'))).toThrow('账号卡片字段无效');
   });
 });
 

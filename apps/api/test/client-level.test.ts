@@ -33,6 +33,7 @@ describe('客户端能力级别请求头', () => {
   const cases: Array<[string, string | string[] | undefined, number]> = [
     ['缺失', undefined, 0],
     ['合法级别 1', '1', Math.min(1, CURRENT_CLIENT_LEVEL)],
+    ['合法级别 2', '2', Math.min(2, CURRENT_CLIENT_LEVEL)],
     ['旧客户端显式 0', '0', 0],
     ['超范围 3 钳制到当前级别', '3', Math.min(3, CURRENT_CLIENT_LEVEL)],
     ['非数字', 'abc', 0],
@@ -53,6 +54,18 @@ describe('客户端能力级别请求头', () => {
     expect(response.statusCode, response.body).toBe(200);
     expect(response.json()).toEqual({ level: expected });
     expect(response.headers[CLIENT_LEVEL_HEADER]).toBe(`${expected}`);
+  });
+
+  it('当前服务端级别上限为 2，未来客户端请求按 2 钳制并回显', async () => {
+    const app = buildLevelApp();
+    const response = await app.inject({
+      method: 'GET',
+      url: '/client-level',
+      headers: { [CLIENT_LEVEL_HEADER]: '9' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ level: 2 });
+    expect(response.headers[CLIENT_LEVEL_HEADER]).toBe('2');
   });
 
   it('错误响应同样回显钳制后的服务端级别', async () => {

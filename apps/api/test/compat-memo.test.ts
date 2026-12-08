@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { CURRENT_CLIENT_LEVEL } from '../src/shared/compat/client-level.js';
 import { projectSyncPayload } from '../src/shared/compat/project.js';
 import { mergeCredentialsFields, projectCredentialsPayload } from '../src/shared/compat/credentials.js';
 import { mergeMemoBody } from '../src/shared/compat/memo.js';
@@ -111,6 +112,26 @@ describe('备忘录载荷按能力级别投影', () => {
     expect(projectSyncPayload('memo_book', book, 0)).toEqual(book);
     const unknown = { id: entryId, body_format: 'future_v2', body: { value: 1 } };
     expect(projectSyncPayload('memo_entry', unknown, 0)).toBe(unknown);
+  });
+});
+
+describe('备忘录顺序键按能力级别投影', () => {
+  it('普通笔记顺序键在级别 2 保留，旧级别投影为 null 且保留键', () => {
+    const payload = { ...notePayload([{ insert: '正文\n' }]), order_key: '9007199254740993' };
+    expect(projectSyncPayload('memo_entry', payload, CURRENT_CLIENT_LEVEL)).toMatchObject({
+      order_key: '9007199254740993',
+    });
+    for (const level of [0, 1]) {
+      const projected = projectSyncPayload('memo_entry', payload, level) as Record<string, unknown>;
+      expect(projected.order_key).toBeNull();
+      expect(Object.hasOwn(projected, 'order_key')).toBe(true);
+    }
+  });
+
+  it('账号卡片顺序键不受普通笔记能力级别影响，所有级别原样返回', () => {
+    const payload = credentialsPayload([{ label: '账号', value: 'alice' }]);
+    for (const level of [0, 1, CURRENT_CLIENT_LEVEL])
+      expect(projectSyncPayload('memo_entry', payload, level)).toMatchObject({ order_key: '1' });
   });
 });
 

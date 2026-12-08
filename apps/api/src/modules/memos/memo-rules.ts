@@ -141,6 +141,15 @@ export function validateMemoFields(value: unknown): Array<Record<string, unknown
 
 export const memoTimestamp = (value: unknown): Date =>
   parseStrictTimestamp(value, 'INVALID_MEMO_TIME', '备忘录时间无效');
+
+/** 顺序键要落库为 PostgreSQL bigint，数值必须不超过 int64 上限。 */
+const MEMO_ORDER_KEY_MAX = 9223372036854775807n;
+
+/** 顺序键格式已由载荷 schema 约束为非负十进制整数串，这里只检查是否溢出 int64。 */
+function isMemoOrderKeyInRange(value: string): boolean {
+  return BigInt(value) <= MEMO_ORDER_KEY_MAX;
+}
+
 // 日期由 memoTimestamp 严格校验；TypeBox Value 不依赖 Fastify 的格式注册表。
 const StaticMemoEntrySchema = Type.Object({
   ...MemoEntryPayloadSchema.properties,
@@ -160,13 +169,15 @@ export function validateMemoEntry(value: unknown): MemoEntryPayload {
     // 字段格式与顺序号是卡片的结构约束；字段内容由 validateMemoFields 逐项校验。
     if (value.body_format !== 'fields_v1') throw new ApiError(400, 'INVALID_MEMO_CARD', '账号卡片字段无效');
     const fields = validateMemoFields(value.body);
-    if (value.order_key === null || BigInt(value.order_key) > 9223372036854775807n)
+    if (value.order_key === null || !isMemoOrderKeyInRange(value.order_key))
       throw new ApiError(400, 'INVALID_MEMO_CARD', '账号卡片字段无效');
     // 名称与字段都为空时卡片既无标题也无内容，拒绝落库。
     if (!hasVisibleText(value.title) && fields.length === 0)
       throw new ApiError(400, 'INVALID_MEMO_CARD', '账号卡片字段无效');
   } else {
-    if (value.body_format !== 'delta_v1' || value.order_key !== null)
+    // 普通笔记的顺序键允许为空（历史数据与旧客户端）；非空时与卡片共用同一 int64 上限。
+    if (value.body_format !== 'delta_v1') throw new ApiError(400, 'INVALID_MEMO_NOTE', '笔记字段无效');
+    if (value.order_key !== null && !isMemoOrderKeyInRange(value.order_key))
       throw new ApiError(400, 'INVALID_MEMO_NOTE', '笔记字段无效');
     validateMemoDelta(value.body);
   }

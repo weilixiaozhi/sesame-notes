@@ -1,1 +1,1 @@
-export { validateMemoDelta, validateMemoFields } from './memo-rules.js';
+export { validateMemoDelta, validateMemoEntry, validateMemoFields } from './memo-rules.js';

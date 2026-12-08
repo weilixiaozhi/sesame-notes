@@ -6,6 +6,12 @@ import { projectPrivateBookPayload } from './private-book.js';
 export type MemoEntityType = 'memo_book' | 'memo_entry';
 
 /**
+ * 普通笔记手动顺序键的引入级别：达到该级别的客户端才能读写普通笔记排序。
+ * 账号密码卡片的顺序键从级别 0 起就参与排序，不适用该级别。
+ */
+export const MEMO_NORMAL_ORDER_KEY_LEVEL = 2;
+
+/**
  * delta_v1 属性的引入级别：旧客户端只理解级别 0，未来新增属性必须登记到这张表。
  * image 表示图片嵌入本身，旧客户端也能读写，投影与合并都不改动图片内容。
  */
@@ -56,14 +62,19 @@ type RelativeEdit =
  * 投影备忘录载荷。
  *
  * 普通笔记按属性引入级别投影 delta_v1 正文，账号卡片交给凭证模块投影字段；
- * 其他顶层字段当前对所有级别可见，原样保留。
+ * 其他顶层字段当前对所有级别可见，原样保留。普通笔记的顺序键在旧客户端上投影为 null，
+ * 保持发布前的协议形状；账号卡片的顺序键从级别 0 起可见。
  */
 export function projectMemoPayload(entityType: MemoEntityType, payload: unknown, level: number): unknown {
   if (entityType === 'memo_book' && isRecord(payload)) return projectPrivateBookPayload('memo_book', payload, level);
   if (entityType !== 'memo_entry' || !isRecord(payload)) return payload;
-  if (isDeltaBody(payload.body)) return { ...payload, body: projectDeltaBody(payload.body, level) };
-  if (isFieldsBody(payload.body)) return projectCredentialsPayload(payload, level);
-  return payload;
+  const projected =
+    payload.book_type === 'normal' && !supports(level, MEMO_NORMAL_ORDER_KEY_LEVEL)
+      ? { ...payload, order_key: null }
+      : payload;
+  if (isDeltaBody(projected.body)) return { ...projected, body: projectDeltaBody(projected.body, level) };
+  if (isFieldsBody(projected.body)) return projectCredentialsPayload(projected, level);
+  return projected;
 }
 
 /**
