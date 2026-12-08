@@ -16,11 +16,15 @@ declare module 'fastify' {
  *
  * 请求头缺失或非法时按 0（本次发布前的旧客户端）处理；合法整数按当前级别钳制，
  * 未来客户端不会因为级别更高而落入旧客户端分支。
+ *
+ * 服务端实际采纳的级别回显到同名响应头：客户端据此判断能否上报稳定标识。
+ * 旧服务端没有该响应头，客户端按 0 处理；回显发生在 onRequest，错误响应同样携带。
  */
 export function registerClientLevel(app: FastifyInstance): void {
   app.decorateRequest('clientLevel', 0);
-  app.addHook('onRequest', async (request) => {
+  app.addHook('onRequest', async (request, reply) => {
     request.clientLevel = parseClientLevel(request.headers[CLIENT_LEVEL_HEADER]);
+    reply.header(CLIENT_LEVEL_HEADER, `${request.clientLevel}`);
   });
 }
 
