@@ -71,6 +71,33 @@ export function projectTransactionPayload(payload: unknown, level: number): unkn
   return { ...payload, splits: payload.splits.map((split) => projectSplit(split, level)) };
 }
 
+/** 判断客户端能力级别是否已经支持分摊稳定标识；读取链路据此决定是否回填历史事件。 */
+export function supportsSplitIdentity(level: number): boolean {
+  return supports(level, SPLIT_ID_LEVEL);
+}
+
+/**
+ * 回填历史交易事件中缺失的分摊稳定标识。
+ *
+ * 分摊标识引入前写入的事件只有成员引用；按当前权威分摊行构造的 member_id→id 映射只补缺失的 id。
+ * 已携带 id 的分摊、成员无法匹配的分摊以及事件中的其它历史字段都保持原样。
+ */
+export function backfillTransactionSplitIds(
+  payload: unknown,
+  idsByMember: ReadonlyMap<string, string> | undefined,
+): unknown {
+  if (!idsByMember?.size || !isRecord(payload) || !Array.isArray(payload.splits)) return payload;
+  let filled = false;
+  const splits = payload.splits.map((split) => {
+    if (!isRecord(split) || typeof split.id === 'string' || typeof split.member_id !== 'string') return split;
+    const id = idsByMember.get(split.member_id);
+    if (id === undefined) return split;
+    filled = true;
+    return { ...split, id };
+  });
+  return filled ? { ...payload, splits } : payload;
+}
+
 /**
  * 把客户端提交的分摊合并到已保存分摊。
  *

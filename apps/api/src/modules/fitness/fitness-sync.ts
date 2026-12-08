@@ -32,12 +32,19 @@ export function fitnessSnapshot(row: FitnessEntity, space: FitnessSpace, level: 
   };
 }
 
-/** 复用受控同步事务与事件日志，四种实体不依赖计划或模板的上传顺序。 */
+/**
+ * 应用一条健身同步变更。
+ *
+ * validationPayload 是严格校验使用的载荷：在线生成训练会复制云端计划/模板内容，可能携带
+ * 当前协议之外的未来字段，调用方传入按当前协议投影的副本；落库仍使用未投影的 change.payload。
+ * 普通同步写入不传该参数，提交载荷原样参与校验。
+ */
 export async function applyFitnessChange(
   tx: SyncTransaction,
   auth: { userId: string; deviceId: string },
   change: SyncMutationEnvelope,
   clientLevel: number,
+  validationPayload?: Record<string, unknown>,
 ) {
   if (
     !change.fitness_space_id ||
@@ -141,8 +148,9 @@ export async function applyFitnessChange(
       data: { deletedAt: now, updatedAt: now, revision: { increment: 1 } },
     });
   } else {
-    validateFitnessPayload(type, change.payload, await officialExerciseIds(tx));
-    if (current) validateFitnessTransition(type, current.payload as Record<string, unknown>, change.payload);
+    const validated = validationPayload ?? change.payload;
+    validateFitnessPayload(type, validated, await officialExerciseIds(tx));
+    if (current) validateFitnessTransition(type, current.payload as Record<string, unknown>, validated);
     if (type === 'fitness_preferences' && change.entity_id !== space.id)
       throw new ApiError(400, 'INVALID_FITNESS_PREFERENCES_ID', '健身偏好标识必须为所属空间标识');
     const references = new Set<string>();

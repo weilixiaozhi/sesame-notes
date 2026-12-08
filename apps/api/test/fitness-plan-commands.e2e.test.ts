@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, type Prisma } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
@@ -94,6 +94,52 @@ describe('atomic online plan commands', () => {
     expect(await prisma.syncChange.count({ where: { fitnessSpaceId: space.id } })).toBe(2);
     const reused = await command(actor, space.id, id, { ...body, plan: { ...body.plan, name: 'different request' } });
     expect(reused.statusCode).toBe(409);
+  });
+
+  it('生成训练落库保留云端未来字段，严格校验只面对当前协议投影', async () => {
+    const actor = await account();
+    const space = await scope(actor);
+    const id = randomUUID();
+    const created = await command(actor, space.id, id, {
+      mutation_id: randomUUID(),
+      sync_id: space.syncId,
+      base_revision: 0,
+      today: '2026-09-11',
+      action: 'save',
+      plan: fresh(),
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    // 模拟更新版本写入云端计划集的未知未来字段：当前服务端读取时投影省略，但生成训练时必须保留。
+    const stored = await prisma.fitnessEntity.findUniqueOrThrow({ where: { id } });
+    const payload = structuredClone(stored.payload) as {
+      days: Array<{ slot: { exercises: Array<{ sets: Array<Record<string, unknown>> }> } | null }>;
+    };
+    payload.days[0]!.slot!.exercises[0]!.sets[0]!.future_note = '云端未来字段';
+    // 触发器要求 revision 严格 +1，模拟真实写入路径的版本推进。
+    await prisma.fitnessEntity.update({
+      where: { id },
+      data: { payload: payload as unknown as Prisma.InputJsonObject, revision: { increment: 1 } },
+    });
+    const simulated = await prisma.fitnessEntity.findUniqueOrThrow({ where: { id }, select: { revision: true } });
+
+    const generated = await command(actor, space.id, id, {
+      mutation_id: randomUUID(),
+      sync_id: space.syncId,
+      base_revision: simulated.revision,
+      today: '2026-09-13',
+      action: 'generate',
+    });
+    expect(generated.statusCode, generated.body).toBe(200);
+    expect(generated.json()).toMatchObject({ generated_count: 1, replayed: false });
+    const workout = await prisma.fitnessEntity.findFirstOrThrow({
+      where: {
+        fitnessSpaceId: space.id,
+        entityType: 'fitness_workout',
+        payload: { path: ['scheduled_date'], equals: '2026-09-13' },
+      },
+    });
+    const workoutPayload = workout.payload as { exercises: Array<{ sets: Array<Record<string, unknown>> }> };
+    expect(workoutPayload.exercises[0]!.sets[0]!.future_note).toBe('云端未来字段');
   });
 
   it('rejects stale versions, foreign ownership and stale space generations without writing', async () => {

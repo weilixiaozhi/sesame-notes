@@ -211,6 +211,8 @@ export function registerFitnessPlanRoutes(app: FastifyInstance, prisma: PrismaCl
             throw new ApiError(409, 'ENTITY_SCOPE_CONFLICT', '训练安排标识已被其他实体占用');
           for (const workout of result.workouts) {
             if (existingIds.has(workout.id)) continue; // 含墓碑；已删除的发生身份永不复活。
+            // 生成的训练会复制云端槽位/模板内容：落库使用未投影载荷，未来字段不因本次生成丢失。
+            const payload = workout.payload as Record<string, unknown>;
             const outcome = await applyFitnessChange(
               tx,
               auth,
@@ -224,13 +226,11 @@ export function registerFitnessPlanRoutes(app: FastifyInstance, prisma: PrismaCl
                 base_revision: 0,
                 action: 'upsert',
                 updated_at: now,
-                // 生成的训练可能复制云端槽位/模板内容，写入前按当前协议投影，未来字段不进入严格校验。
-                payload: projectFitnessPayload('fitness_workout', workout.payload, CURRENT_CLIENT_LEVEL) as Record<
-                  string,
-                  unknown
-                >,
+                payload,
               },
               clientLevel,
+              // 严格校验只面对当前协议字段，投影副本不进入落库载荷。
+              projectFitnessPayload('fitness_workout', payload, CURRENT_CLIENT_LEVEL) as Record<string, unknown>,
             );
             if (outcome.status === 'conflict')
               throw new ApiError(409, 'FITNESS_PLAN_CHANGED', '计划训练已变化，请重新加载');

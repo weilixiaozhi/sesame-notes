@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  backfillTransactionSplitIds,
   mergeTransactionFields,
   mergeTransactionSplits,
   projectTransactionPayload,
+  supportsSplitIdentity,
   type IncomingTransactionSplit,
   type StoredTransactionSplit,
 } from '../src/shared/compat/transaction.js';
@@ -186,6 +188,44 @@ describe('交易分摊合并', () => {
 
   it('提交空分摊时删除全部已保存行', () => {
     expect(mergeTransactionSplits(storedSplits(), [], 1)).toEqual([]);
+  });
+});
+
+describe('历史交易事件分摊标识回填', () => {
+  const ids = new Map([[memberOne, splitA]]);
+
+  it('只补缺失 id，保留已有 id、其它历史字段与无法匹配的成员', () => {
+    const payload = {
+      revision: 3,
+      note: '历史事件',
+      splits: [
+        { member_id: memberOne, amount: '1' },
+        { id: splitB, member_id: memberTwo, amount: '2' },
+        { member_id: memberThree, amount: '3' },
+      ],
+    };
+    expect(backfillTransactionSplitIds(payload, ids)).toEqual({
+      revision: 3,
+      note: '历史事件',
+      splits: [
+        { id: splitA, member_id: memberOne, amount: '1' },
+        { id: splitB, member_id: memberTwo, amount: '2' },
+        { member_id: memberThree, amount: '3' },
+      ],
+    });
+    expect(payload.splits[0]).not.toHaveProperty('id');
+  });
+
+  it('没有可回填标识或载荷没有分摊时原样返回', () => {
+    const unmatched = { splits: [{ member_id: memberTwo, amount: '2' }] };
+    expect(backfillTransactionSplitIds(unmatched, ids)).toBe(unmatched);
+    expect(backfillTransactionSplitIds(unmatched, undefined)).toBe(unmatched);
+    expect(backfillTransactionSplitIds({ revision: 1 }, ids)).toEqual({ revision: 1 });
+  });
+
+  it('分摊标识从当前客户端级别起可见', () => {
+    expect(supportsSplitIdentity(0)).toBe(false);
+    expect(supportsSplitIdentity(CURRENT_CLIENT_LEVEL)).toBe(true);
   });
 });
 

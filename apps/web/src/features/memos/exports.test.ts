@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { memoExportJson } from './memo-export';
+import { importedMemoPayload, parseMemoImport } from './memo-import-format';
 import type { MemoBook, MemoEntry } from './memo-content';
 import { dayExportCsv } from '../days/day-export';
 import { projectDate, type DayBook, type DayEvent } from '../days/day-dates';
@@ -30,6 +31,16 @@ const entry: MemoEntry = {
   book_updated_at: book.updated_at,
 };
 
+/** 旧移动端交换格式解析器：只校验 body_format，正文按 insert 拼接并忽略 ops.attributes。 */
+function legacyMemoText(exported: string): string {
+  const document = JSON.parse(exported) as {
+    books: Array<{ entries: Array<{ body_format: string; body: { ops: Array<{ insert: unknown }> } }> }>;
+  };
+  const imported = document.books[0]!.entries[0]!;
+  if (imported.body_format !== 'delta_v1') throw new Error('旧导入方只支持 delta_v1');
+  return imported.body.ops.map((op) => (typeof op.insert === 'string' ? op.insert : '')).join('');
+}
+
 describe('客户端兼容交换格式导出', () => {
   it('备忘录格式v2保留富文本，不泄漏内部同步身份', () => {
     const exported = memoExportJson(book, [entry], 'export', book.created_at);
@@ -40,6 +51,50 @@ describe('客户端兼容交换格式导出', () => {
     });
     expect(exported).not.toContain('internal-sync');
     expect(exported).not.toContain('revision');
+  });
+  it('交换格式v2无损保留 level-1 富文本属性，旧导入方忽略属性仍可读取文字', () => {
+    const time = '2026-01-01T00:00:00.000Z';
+    const richBook: MemoBook = {
+      id: '1775f9e0-bc7d-4915-9d64-e6efce77d2f2',
+      name: '富文本导出',
+      type: 'normal',
+      sync_id: 'internal-sync',
+      revision: 1,
+      created_at: time,
+      updated_at: time,
+      deleted_at: null,
+    };
+    const body = {
+      ops: [
+        {
+          insert: '重点',
+          attributes: { italic: true, underline: true, link: 'https://example.com', color: '#ff0000', size: '18' },
+        },
+        { insert: '正文\n' },
+      ],
+    };
+    const richEntry: MemoEntry = {
+      id: '28311426-261b-40cb-abed-ac0131a0b26d',
+      memo_book_id: richBook.id,
+      book_type: 'normal',
+      sync_id: 'internal-sync',
+      revision: 2,
+      deleted_at: null,
+      title: '富文本',
+      body_format: 'delta_v1',
+      body,
+      order_key: null,
+      created_at: time,
+      updated_at: time,
+      book_updated_at: time,
+    };
+    const exported = memoExportJson(richBook, [richEntry], '38311426-261b-40cb-abed-ac0131a0b26d', time);
+    // 导出文件原样保留 level-1 属性，新导入方按 v2 契约解析后无损写回。
+    expect(JSON.parse(exported).books[0].entries[0].body).toEqual(body);
+    const parsed = parseMemoImport(exported, 'normal');
+    expect(importedMemoPayload(parsed.books[0]!.entries[0]!).body).toEqual(body);
+    // 旧移动端只校验 body_format 并拼接 insert 文字、忽略 attributes，未知属性不会阻断导入。
+    expect(legacyMemoText(exported)).toBe('重点正文\n');
   });
   it('拒绝跨本内容，并排除已删除记录', () => {
     expect(() => memoExportJson(book, [{ ...entry, memo_book_id: 'other' }], 'export', book.created_at)).toThrow();

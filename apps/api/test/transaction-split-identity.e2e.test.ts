@@ -1,8 +1,8 @@
 import { testFixtureDatabaseUrl } from './existing-test-database.js';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
-import { PrismaClient } from '@prisma/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PrismaClient, type Prisma } from '@prisma/client';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { buildApp } from '../src/app.js';
 import { loadTestApiConfig } from './test-api-config.js';
@@ -133,6 +133,50 @@ function transactionPayload(splits: Array<Record<string, unknown>>, amount = '10
     splits,
     last_edited_at: null,
   };
+}
+
+/** 构造交易删除变更：墓碑载荷只携带版本信息。 */
+function transactionDeletion(fixture: Fixture, transactionId: string, baseRevision: number) {
+  return {
+    device_id: fixture.deviceId,
+    changes: [
+      {
+        mutation_id: randomUUID(),
+        entity_type: 'transaction',
+        entity_id: transactionId,
+        ledger_id: fixture.ledgerId,
+        sync_id: fixture.syncId,
+        action: 'delete',
+        updated_at: '2026-09-02T00:00:00.000Z',
+        base_revision: baseRevision,
+        payload: {},
+      },
+    ],
+  };
+}
+
+/** 模拟分摊标识引入前写入的历史事件：事件快照的分摊只保留成员与金额。 */
+async function stripHistoricalSplitIds(transactionId: string): Promise<void> {
+  const events = await prisma.syncChange.findMany({
+    where: { entityType: 'transaction', entityId: transactionId, action: 'upsert' },
+  });
+  for (const event of events) {
+    const payload = event.payload as { splits?: Array<Record<string, unknown>> };
+    if (!Array.isArray(payload.splits)) continue;
+    await prisma.syncChange.update({
+      where: { changeId: event.changeId },
+      data: {
+        payload: {
+          ...payload,
+          splits: payload.splits.map((split) => {
+            const historical = { ...split };
+            delete historical.id;
+            return historical;
+          }),
+        } as unknown as Prisma.InputJsonObject,
+      },
+    });
+  }
 }
 
 /** 读取交易当前分摊行，按成员排序保证断言稳定。 */
@@ -455,5 +499,82 @@ describe('交易分摊稳定标识', () => {
     const splits = await storedSplits(transactionId);
     expect(splits).toHaveLength(2);
     expect(splits.reduce((total, split) => total + Number(split.amount), 0)).toBe(100);
+  });
+
+  it('历史事件缺少分摊 id 时按权威分摊行批量回填，删除事件保持原样', async () => {
+    const fixture = await createFixture();
+    const firstId = randomUUID();
+    const secondId = randomUUID();
+    const firstSplitId = randomUUID();
+    const secondSplitId = randomUUID();
+    for (const [transactionId, splitId] of [
+      [firstId, firstSplitId],
+      [secondId, secondSplitId],
+    ] as const) {
+      const push = await api('POST', '/sync/push', {
+        session: fixture,
+        level: 1,
+        payload: transactionChange(
+          fixture,
+          transactionId,
+          transactionPayload([{ id: splitId, member_id: fixture.ownerMemberId, amount: '100' }]),
+        ),
+      });
+      expect(push.statusCode, push.body).toBe(200);
+      expect(push.json().outcomes[0].status).toBe('accepted');
+      await stripHistoricalSplitIds(transactionId);
+    }
+
+    // 一批历史事件共用一次权威分摊查询，回填后当前客户端收到与完整快照一致的稳定身份。
+    const findMany = vi.spyOn(prisma.transactionSplit, 'findMany');
+    try {
+      const current = await api('GET', '/sync/pull?since=0&limit=1000', { session: fixture, level: 1 });
+      expect(current.statusCode, current.body).toBe(200);
+      const upserts = current
+        .json()
+        .changes.filter(
+          (change: { entity_type: string; action: string; entity_id: string }) =>
+            change.entity_type === 'transaction' &&
+            change.action === 'upsert' &&
+            (change.entity_id === firstId || change.entity_id === secondId),
+        );
+      expect(
+        upserts.map((change: { payload: { splits: Array<{ id: string }> } }) => change.payload.splits[0]!.id).sort(),
+      ).toEqual([firstSplitId, secondSplitId].sort());
+      expect(findMany).toHaveBeenCalledTimes(1);
+      expect(findMany.mock.calls[0]![0]).toMatchObject({
+        where: { transactionId: { in: expect.arrayContaining([firstId, secondId]) } },
+      });
+    } finally {
+      findMany.mockRestore();
+    }
+
+    // 发布前客户端仍只收到成员与金额，投影保持原有级别口径。
+    const legacy = await api('GET', '/sync/pull?since=0&limit=1000', { session: fixture });
+    expect(legacy.statusCode, legacy.body).toBe(200);
+    expect(
+      legacy
+        .json()
+        .changes.find(
+          (change: { entity_id: string; action: string }) => change.entity_id === firstId && change.action === 'upsert',
+        ).payload.splits,
+    ).toEqual([{ member_id: fixture.ownerMemberId, amount: '100' }]);
+
+    // 删除事件只保留墓碑版本信息，不因回填改写历史载荷。
+    const deletion = await api('POST', '/sync/push', {
+      session: fixture,
+      payload: transactionDeletion(fixture, firstId, 1),
+    });
+    expect(deletion.statusCode, deletion.body).toBe(200);
+    expect(deletion.json().outcomes[0]).toMatchObject({ status: 'accepted', revision: 2 });
+    const afterDelete = await api('GET', '/sync/pull?since=0&limit=1000', { session: fixture, level: 1 });
+    expect(afterDelete.statusCode, afterDelete.body).toBe(200);
+    expect(
+      afterDelete
+        .json()
+        .changes.find(
+          (change: { entity_id: string; action: string }) => change.entity_id === firstId && change.action === 'delete',
+        ).payload,
+    ).toEqual({ revision: 2 });
   });
 });

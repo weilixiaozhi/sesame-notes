@@ -14,7 +14,13 @@ import {
   type MemoEntry,
 } from './memo-content';
 
-/** 生成移动端已有交换格式，不包含账号、同步水位、修订号或会话信息。 */
+/**
+ * 生成移动端已有交换格式，不包含账号、同步水位、修订号或会话信息。
+ *
+ * 交换文件以 schema_version=2 版本化并保持正文无损：正文里的富文本属性原样导出，
+ * 由导入方按自身能力处理。旧移动端导入只校验 body_format 后按 insert 读取文字、
+ * 忽略 ops.attributes，未知属性不会导致导入失败；新导入方按 v2 契约完整保留属性。
+ */
 export function memoExportJson(book: MemoBook, entries: MemoEntry[], exportId: string, exportedAt: string): string {
   const text = JSON.stringify(
     {
