@@ -35,6 +35,46 @@ const executeAuth = executor('PASSWORD_CHANGE_FAILED');
  */
 const ROTATION_GRACE_MS = 60_000;
 
+/** 刷新令牌被拒绝的可区分原因；只进入服务端诊断日志，不返回给客户端。 */
+export type RefreshRejectionReason =
+  | 'not_found'
+  | 'generation_mismatch'
+  | 'device_revoked'
+  | 'user_disabled'
+  | 'terminated'
+  | 'expired'
+  | 'rotation_grace_exceeded'
+  | 'unusable'
+  | 'rotation_conflict';
+
+/**
+ * 把合并成同一个 401 的拒绝条件还原为优先级最高的可观测原因。
+ *
+ * 显式撤销会把 revokedAt 与 expiresAt 同时截止，因此先按 revokedAt 与
+ * expiresAt 的关系识别"被终止"，再区分自然过期与超出轮换宽限。
+ */
+export function refreshRejectionReason(input: {
+  stored: {
+    authGeneration: string;
+    expiresAt: Date;
+    revokedAt: Date | null;
+    device: { revokedAt: Date | null };
+    user: { isEnabled: boolean };
+  } | null;
+  authGeneration: string;
+  now: Date;
+}): RefreshRejectionReason {
+  const { stored, authGeneration, now } = input;
+  if (!stored) return 'not_found';
+  if (stored.authGeneration !== authGeneration) return 'generation_mismatch';
+  if (stored.device.revokedAt) return 'device_revoked';
+  if (!stored.user.isEnabled) return 'user_disabled';
+  if (stored.revokedAt != null && stored.expiresAt <= stored.revokedAt) return 'terminated';
+  if (stored.expiresAt <= now) return 'expired';
+  if (stored.revokedAt != null) return 'rotation_grace_exceeded';
+  return 'unusable';
+}
+
 const DeviceInputSchema = Type.Object({
   // 客户端稳定安装 UUID：同一安装在不同账号下对应不同服务端 device id
   installation_id: AnyUuidSchema,
@@ -269,7 +309,10 @@ function registerAuthClientRoutes(
           where: { tokenHash },
           select: { userId: true },
         });
-        if (!target) throw new ApiError(401, 'INVALID_REFRESH_TOKEN', '登录状态已失效，请重新登录');
+        if (!target) {
+          request.log.warn({ reason: 'not_found', request_id: request.id }, '刷新令牌被拒绝');
+          throw new ApiError(401, 'INVALID_REFRESH_TOKEN', '登录状态已失效，请重新登录');
+        }
         const session = await prisma.$transaction(async (tx) => {
           await lockAccountSessions(tx, target.userId);
           // 锁前只定位账号；令牌、设备和账号资格全部在锁内重读，防止撤销后签发新令牌。
@@ -304,6 +347,11 @@ function registerAuthClientRoutes(
               select: { id: true },
             })) != null;
           if (!usable || (stored.revokedAt != null && !withinRotationGrace)) {
+            // 响应仍是统一业务错误；原因只写入服务端日志供事后定位。
+            request.log.warn(
+              { reason: refreshRejectionReason({ stored, authGeneration, now }), request_id: request.id },
+              '刷新令牌被拒绝',
+            );
             throw new ApiError(401, 'INVALID_REFRESH_TOKEN', '登录状态已失效，请重新登录');
           }
 
@@ -314,6 +362,7 @@ function registerAuthClientRoutes(
           });
           // 宽限路径里旧令牌已在上一次轮换时撤销，命中 0 行属预期。
           if (!revoked.count && !withinRotationGrace) {
+            request.log.warn({ reason: 'rotation_conflict', request_id: request.id }, '刷新令牌被拒绝');
             throw new ApiError(401, 'INVALID_REFRESH_TOKEN', '登录状态已失效，请重新登录');
           }
           await tx.refreshToken.create({
