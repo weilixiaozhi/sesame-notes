@@ -128,9 +128,10 @@ function registerAuthClientRoutes(
   const cookieName = 'browser_refresh_token';
   const responseSchema = browser ? Type.Omit(SessionSchema, ['refresh_token']) : SessionSchema;
   // 刷新仅更新可用的受控设备资料，缺失或无法读取的非唯一信息不阻断会话续期。
+  // 刷新令牌是受控凭据：缺失由请求校验拒绝，携带但不可用的内容统一在业务层判定失效。
   const refreshBodySchema = browser
     ? Type.Optional(Type.Object({ device: Type.Optional(Type.Unknown()) }, { additionalProperties: false }))
-    : Type.Object({ refresh_token: Type.String({ minLength: 32 }), device: Type.Optional(Type.Unknown()) });
+    : Type.Object({ refresh_token: Type.String(), device: Type.Optional(Type.Unknown()) });
   const logoutBodySchema = browser
     ? Type.Optional(Type.Object({}, { additionalProperties: false }))
     : Type.Object({ refresh_token: Type.String({ minLength: 32 }) });

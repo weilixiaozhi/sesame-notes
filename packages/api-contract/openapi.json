@@ -2602,7 +2602,6 @@
                 ],
                 "properties": {
                   "refresh_token": {
-                    "minLength": 32,
                     "type": "string"
                   },
                   "device": {}

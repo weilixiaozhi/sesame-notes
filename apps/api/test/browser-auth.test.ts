@@ -97,6 +97,23 @@ it('应用刷新要求正文令牌，不从 Cookie 补齐缺失字段', async ()
   expect(response.cookies).toHaveLength(0);
 });
 
+it('应用刷新把携带但不可用的令牌判定为凭证失效，不按请求格式错误处理', async () => {
+  const app = createApp();
+  for (const refreshToken of ['', 'too-short', 'x'.repeat(64)]) {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      headers: { origin },
+      payload: { refresh_token: refreshToken },
+    });
+    // 空串与未知令牌都经过同一凭据校验，客户端据此清除本地凭证。
+    expect(response.statusCode, refreshToken).toBe(401);
+    expect(response.json().code, refreshToken).toBe(
+      refreshToken === '' ? 'REFRESH_TOKEN_REQUIRED' : 'INVALID_REFRESH_TOKEN',
+    );
+  }
+});
+
 it('浏览器 OpenAPI 会话去除刷新令牌，移动端原契约保持必填', async () => {
   const app = createApp();
   await app.ready();
